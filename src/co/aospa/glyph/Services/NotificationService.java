@@ -19,9 +19,11 @@ package co.aospa.glyph.Services;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
+import android.content.BroadcastReceiver;
 import android.content.ContentResolver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.pm.PackageManager;
 import android.content.SharedPreferences;
 import android.database.ContentObserver;
@@ -31,8 +33,11 @@ import android.os.IBinder;
 import android.os.Looper;
 import android.preference.PreferenceManager;
 import android.provider.Settings;
+import android.provider.Telephony;
 import android.service.notification.NotificationListenerService;
 import android.service.notification.StatusBarNotification;
+import android.telephony.SmsMessage;
+import android.telephony.SmsMessage.MessageClass;
 import android.util.Log;
 
 import com.android.internal.util.ArrayUtils;
@@ -72,6 +77,33 @@ public class NotificationService extends NotificationListenerService
 
     private int SYNC_DELAY = 345;
 
+    private final BroadcastReceiver mSmsReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            if (!Telephony.Sms.Intents.SMS_RECEIVED_ACTION.equals(intent.getAction())) return;
+            if (Constants.CONTEXT == null || !SettingsManager.isGlyphNotifsEnabled()) return;
+
+            // Flash SMS may only display a dialog, without posting a notification.
+            SmsMessage[] messages;
+            try {
+                messages = Telephony.Sms.Intents.getMessagesFromIntent(intent);
+            } catch (RuntimeException e) {
+                Log.w(TAG, "Unable to decode incoming SMS", e);
+                return;
+            }
+            if (messages == null) return;
+
+            for (SmsMessage message : messages) {
+                if (message != null && message.getMessageClass() == MessageClass.CLASS_0) {
+                    mThreadHandler.postDelayed(
+                            () -> executor.submit(() -> playFlashSmsNotification()), SYNC_DELAY);
+                    // Animate once per broadcast, including multipart messages.
+                    return;
+                }
+            }
+        }
+    };
+
     @Override
     public void onCreate() {
         if (DEBUG) Log.d(TAG, "Creating service");
@@ -89,6 +121,8 @@ public class NotificationService extends NotificationListenerService
         mSettingObserver.register(mContentResolver);
         mSharedPreferences = PreferenceManager.getDefaultSharedPreferences(this);
         mSharedPreferences.registerOnSharedPreferenceChangeListener(this);
+        registerReceiver(mSmsReceiver, new IntentFilter(Telephony.Sms.Intents.SMS_RECEIVED_ACTION),
+                android.Manifest.permission.BROADCAST_SMS, null, Context.RECEIVER_EXPORTED);
         super.onCreate();
     }
 
@@ -102,6 +136,7 @@ public class NotificationService extends NotificationListenerService
     @Override
     public void onDestroy() {
         if (DEBUG) Log.d(TAG, "Destroying service");
+        unregisterReceiver(mSmsReceiver);
         AnimationManager.stopEssential();
         mSharedPreferences.unregisterOnSharedPreferenceChangeListener(this);
         mSettingObserver.unregister(mContentResolver);
@@ -161,41 +196,7 @@ public class NotificationService extends NotificationListenerService
                         && (packageImportance >= NotificationManager.IMPORTANCE_DEFAULT || packageImportance == -1)
                         && (interruptionFilter <= NotificationManager.INTERRUPTION_FILTER_ALL || packageCanBypassDnd)) {
             String notifKey = sbn.getKey();
-            Runnable runnable = () -> {
-                if (SettingsManager.appHasGlyphNotifsConfig(packageName)) {
-                    if (SettingsManager.isGlyphNotifsAnimationReversed(packageName)) {
-                        AnimationManager.playCsvReverse(
-                                mContext,
-                                SettingsManager.getGlyphNotifsAnimation(packageName))
-                        ;
-                    } else {
-                        AnimationManager.playCsv(
-                                mContext,
-                                SettingsManager.getGlyphNotifsAnimation(packageName)
-                        );
-                    }
-                } else {
-                    if (SettingsManager.isGlyphNotifsSyncEnabled()
-                            && AnimationUtils.Holder.Notification.isAvailable()) {
-                        AnimationManager.playExternalCsv(
-                                AnimationUtils.Holder.Notification.getCsv(),
-                                "notification"
-                        );
-                    } else {
-                        if (SettingsManager.isGlyphNotifsAnimationReversed()) {
-                            AnimationManager.playCsvReverse(
-                                    mContext,
-                                    SettingsManager.getGlyphNotifsAnimation()
-                            );
-                        } else {
-                            AnimationManager.playCsv(
-                                    mContext,
-                                    SettingsManager.getGlyphNotifsAnimation()
-                            );
-                        }
-                    }
-                }
-            };
+            Runnable runnable = () -> playNotificationAnimation(packageName);
             pendingCallbacks.put(notifKey, runnable);
             mThreadHandler.postDelayed(() -> {
                 Future<?> future = executor.submit(runnable);
@@ -211,6 +212,40 @@ public class NotificationService extends NotificationListenerService
                         && (interruptionFilter <= NotificationManager.INTERRUPTION_FILTER_ALL || packageCanBypassDnd)
                         && mNotificationManager.isNotificationPolicyAccessGranted()) {
             AnimationManager.playEssential();
+        }
+    }
+
+    private void playFlashSmsNotification() {
+        if (Constants.CONTEXT == null || !SettingsManager.isGlyphNotifsEnabled()) return;
+
+        // There is no notification channel to authorize bypassing Do Not Disturb.
+        if (mNotificationManager.getCurrentInterruptionFilter()
+                != NotificationManager.INTERRUPTION_FILTER_ALL) return;
+
+        String packageName = Telephony.Sms.getDefaultSmsPackage(mContext);
+        if (packageName != null && (!SettingsManager.isGlyphNotifsEnabled(packageName)
+                || ArrayUtils.contains(Constants.APPS_TO_IGNORE, packageName))) return;
+
+        playNotificationAnimation(packageName);
+    }
+
+    private void playNotificationAnimation(String packageName) {
+        if (packageName != null && SettingsManager.appHasGlyphNotifsConfig(packageName)) {
+            if (SettingsManager.isGlyphNotifsAnimationReversed(packageName)) {
+                AnimationManager.playCsvReverse(
+                        mContext, SettingsManager.getGlyphNotifsAnimation(packageName));
+            } else {
+                AnimationManager.playCsv(
+                        mContext, SettingsManager.getGlyphNotifsAnimation(packageName));
+            }
+        } else if (SettingsManager.isGlyphNotifsSyncEnabled()
+                && AnimationUtils.Holder.Notification.isAvailable()) {
+            AnimationManager.playExternalCsv(
+                    AnimationUtils.Holder.Notification.getCsv(), "notification");
+        } else if (SettingsManager.isGlyphNotifsAnimationReversed()) {
+            AnimationManager.playCsvReverse(mContext, SettingsManager.getGlyphNotifsAnimation());
+        } else {
+            AnimationManager.playCsv(mContext, SettingsManager.getGlyphNotifsAnimation());
         }
     }
 
