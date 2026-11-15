@@ -142,6 +142,7 @@ public class TorchTileService extends TileService {
 
     public static void requestTileUpdate(Context context) {
         Intent intent = new Intent(ACTION_UPDATE_TILE);
+        intent.setPackage(context.getPackageName());
         context.sendBroadcast(intent);
     }
 }

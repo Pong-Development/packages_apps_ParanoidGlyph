@@ -12,23 +12,33 @@ import com.nothing.thirdparty.IGlyphService
 
 class ThirdPartyService : Service() {
 
+    private val lock = Any()
     private var wakeLock: PowerManager.WakeLock? = null
+    private var sessionOpen = false
+
     private val binder = object : IGlyphService.Stub() {
         override fun setFrameColors(iArray: IntArray?) {
             Log.d("ThirdPartyService", "received data: ${iArray.contentToString()}")
+            synchronized(lock) {
+                if (sessionOpen) {
+                    acquireWakeLockLocked()
+                }
+            }
             AnimationManager.updateLedFrame(iArray)
         }
 
         override fun openSession() {
             Log.d("IGlyphServiceImpl", "openSession")
-            acquireWakeLock() // Acquire the wake lock when opening the session
-            StatusManager.setAnimationActive(true);
+            synchronized(lock) {
+                sessionOpen = true
+                acquireWakeLockLocked() // Acquire the wake lock when opening the session
+            }
+            StatusManager.setAnimationActive(true)
         }
 
         override fun closeSession() {
             Log.d("IGlyphServiceImpl", "closeSession")
-            StatusManager.setAnimationActive(false);
-            releaseWakeLock() // Release the wake lock when closing the session
+            closeSessionInternal()
         }
 
         override fun register(str: String) = true
@@ -43,20 +53,47 @@ class ThirdPartyService : Service() {
         return binder
     }
 
-    private fun acquireWakeLock() {
-        if (wakeLock == null) {
-            val powerManager = getSystemService(Context.POWER_SERVICE) as PowerManager
-            wakeLock = powerManager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ThirdPartyService::WakeLock")
-            wakeLock?.acquire()
-            Log.d("ThirdPartyService", "WakeLock acquired")
+    override fun onUnbind(intent: Intent?): Boolean {
+        closeSessionInternal()
+        return super.onUnbind(intent)
+    }
+
+    override fun onDestroy() {
+        closeSessionInternal()
+        super.onDestroy()
+    }
+
+    private fun closeSessionInternal() {
+        StatusManager.setAnimationActive(false)
+        synchronized(lock) {
+            sessionOpen = false
+            releaseWakeLockLocked() // Release the wake lock when closing the session
         }
     }
 
-    private fun releaseWakeLock() {
-        if (wakeLock != null) {
+    private fun acquireWakeLockLocked() {
+        if (wakeLock == null) {
+            val powerManager = getSystemService(Context.POWER_SERVICE) as PowerManager
+            wakeLock = powerManager.newWakeLock(
+                PowerManager.PARTIAL_WAKE_LOCK,
+                "ThirdPartyService::WakeLock"
+            ).apply {
+                setReferenceCounted(false)
+            }
+            Log.d("ThirdPartyService", "WakeLock created")
+        }
+        wakeLock?.acquire(SESSION_WAKELOCK_TIMEOUT_MS)
+    }
+
+    private fun releaseWakeLockLocked() {
+        if (wakeLock?.isHeld == true) {
             wakeLock?.release()
-            wakeLock = null
             Log.d("ThirdPartyService", "WakeLock released")
         }
+        wakeLock = null
+    }
+
+    companion object {
+        private const val SESSION_WAKELOCK_TIMEOUT_MS = 60_000L
     }
 }

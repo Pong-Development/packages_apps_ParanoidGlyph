@@ -127,6 +127,8 @@
     <string name="glyph_settings_volume_level_toggle_title">Volume indicator</string>
     <string name="glyph_settings_volume_level_toggle_summary">Show volume level when adjusting</string>
 
+    <string name="glyph_settings_category_events">Light up for</string>
+    <string name="glyph_settings_category_indicators">Status indicators</string>
     <string name="glyph_settings_misc_title">Miscellaneous</string>
 
     <string name="glyph_settings_music_visualizer_title">Music Visualizer</string>
@@ -139,6 +141,8 @@
     <string name="glyph_settings_music_visualizer_mode_band_intensity_inverted">Band intensity (inverted)</string>
 
 
+    <string name="glyph_settings_music_visualizer_apps_title">Visualizer apps</string>
+    <string name="glyph_settings_music_visualizer_apps_summary_all">All apps. Pick apps to only light up for them</string>
     <string name="glyph_settings_music_visualizer_warning_title">Conflicting Service Detected</string>
     <string name="glyph_settings_music_visualizer_warning_message">Due to Android limitations, only one process may capture audio for session 0 \(Global\). 
           Your current ROM has Pulse built in and will stop working when Glyph music visualizer is enabled.

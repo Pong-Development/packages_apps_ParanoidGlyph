@@ -36,7 +36,6 @@ import java.util.Set;
 
 import co.aospa.glyph.Constants.Constants;
 import co.aospa.glyph.Data;
-import co.aospa.glyph.Utils.FileUtils;
 import co.aospa.glyph.Utils.ResourceUtils;
 
 public final class SettingsManager {
@@ -121,9 +120,8 @@ public final class SettingsManager {
 
     public static int getGlyphBrightnessSetting() {
         Context ctx = getContext();
-        int d = 3; if (FileUtils.readLine("/mnt/vendor/persist/color") == "white") d = 2;
         return PreferenceManager.getDefaultSharedPreferences(ctx)
-                .getInt(Constants.GLYPH_BRIGHTNESS, d);
+                .getInt(Constants.GLYPH_BRIGHTNESS, 3);
     }
 
     public static boolean isGlyphBatterySaverEnabled() {
@@ -286,6 +284,12 @@ public final class SettingsManager {
         Context ctx = getContext();
         return Integer.parseInt(PreferenceManager.getDefaultSharedPreferences(ctx)
                 .getString(Constants.GLYPH_MUSIC_VISUALIZER_MODE, "0"));
+    }
+
+    public static Set<String> getMusicVisualizerApps() {
+        Context ctx = getContext();
+        return PreferenceManager.getDefaultSharedPreferences(ctx)
+                .getStringSet(Constants.GLYPH_MUSIC_VISUALIZER_WHITELIST, new HashSet<>());
     }
 
     public static void setGlyphMusicVisualizer(boolean state) {

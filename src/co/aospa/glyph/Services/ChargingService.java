@@ -75,7 +75,7 @@ public class ChargingService extends Service {
         mSensorManager = (SensorManager) getSystemService(Context.SENSOR_SERVICE);
         mPowerManager = (PowerManager) getSystemService(Context.POWER_SERVICE);
 
-        mAccelerometerSensor = mSensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
+        mAccelerometerSensor = mSensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER, false);
 
         IntentFilter powerMonitor = new IntentFilter();
         powerMonitor.addAction(Intent.ACTION_POWER_CONNECTED);
@@ -112,7 +112,9 @@ public class ChargingService extends Service {
         if (DEBUG) Log.d(TAG, "Battery level: " + getBatteryLevel());
         playChargingAnimation(true);
         mSensorManager.registerListener(mSensorEventListener,
-            mAccelerometerSensor, SensorManager.SENSOR_DELAY_NORMAL);
+            mAccelerometerSensor, SensorManager.SENSOR_DELAY_NORMAL,
+            getResources().getInteger(
+                com.android.internal.R.integer.config_flipToScreenOffMaxLatencyMicros));
     }
 
     private void onPowerDisconnected() {

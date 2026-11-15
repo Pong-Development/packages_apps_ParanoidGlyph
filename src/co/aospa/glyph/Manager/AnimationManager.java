@@ -44,28 +44,43 @@ public final class AnimationManager {
 
     private static final String TAG = "GlyphAnimationManager";
     private static final boolean DEBUG = true;
+    private static final long WAKELOCK_TIMEOUT_MS = 15_000L;
+    private static final Object sWakeLockMonitor = new Object();
     private static PowerManager.WakeLock sWakeLock;
+    private static int sWakeLockHolders = 0;
+    private static final ExecutorService sExecutorService = Executors.newSingleThreadExecutor();
 
     private static void acquireWakeLock(Context context) {
-        if (sWakeLock == null) {
-            PowerManager pm = (PowerManager) context.getSystemService(Context.POWER_SERVICE);
-            sWakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, TAG);
-            sWakeLock.acquire();
-            if (DEBUG) Log.d(TAG, "Acquired wakelock");
+        if (context == null) return;
+        synchronized (sWakeLockMonitor) {
+            if (sWakeLock == null) {
+                PowerManager pm = (PowerManager) context.getSystemService(Context.POWER_SERVICE);
+                if (pm == null) return;
+                sWakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, TAG);
+                sWakeLock.setReferenceCounted(false);
+            }
+            sWakeLockHolders++;
+            sWakeLock.acquire(WAKELOCK_TIMEOUT_MS);
+            if (DEBUG) Log.d(TAG, "Acquired wakelock (holders=" + sWakeLockHolders + ")");
         }
     }
 
     private static void releaseWakeLock() {
-        if (sWakeLock != null) {
-            sWakeLock.release();
-            sWakeLock = null;
-            if (DEBUG) Log.d(TAG, "Released wakelock");
+        synchronized (sWakeLockMonitor) {
+            if (sWakeLockHolders > 0) {
+                sWakeLockHolders--;
+            }
+            if (sWakeLockHolders == 0 && sWakeLock != null) {
+                if (sWakeLock.isHeld()) {
+                    sWakeLock.release();
+                }
+                if (DEBUG) Log.d(TAG, "Released wakelock");
+            }
         }
     }
 
     private static Future<?> submit(Runnable runnable) {
-        ExecutorService executorService = Executors.newSingleThreadExecutor();
-        return executorService.submit(runnable);
+        return sExecutorService.submit(runnable);
     }
 
     private static boolean check(String name, boolean wait) {
@@ -87,6 +102,12 @@ public final class AnimationManager {
                 if (DEBUG) Log.d(TAG, "There is already an animation playing, wait | name: " + name);
                 while (StatusManager.isAnimationActive()) {
                     if (System.currentTimeMillis() - start >= 2500) return false;
+                    try {
+                        Thread.sleep(25);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        return false;
+                    }
                 }
             } else {
                 if (DEBUG) Log.d(TAG, "There is already an animation playing, exiting | name: " + name);
@@ -277,16 +298,16 @@ public final class AnimationManager {
         if (!check("volume", wait))
             return;
 
-        acquireWakeLock(context);
-
-        StatusManager.setAnimationActive(true);
-        StatusManager.setVolumeAnimationActive(true);
-
         int[] volumeArray = StatusManager.getVolumeArray();
         if (volumeArray == null) {
             if (DEBUG) Log.d(TAG, "Volume array is null, cannot play animation");
             return;
         }
+
+        acquireWakeLock(context);
+
+        StatusManager.setAnimationActive(true);
+        StatusManager.setVolumeAnimationActive(true);
 
         int amount = (int) Math.round((volumeLevel / 100D) * volumeArray.length);
         int last = StatusManager.getVolumeLedLast();
@@ -392,7 +413,13 @@ public final class AnimationManager {
             } finally {
                 if (StatusManager.isAllLedActive()) {
                     if (DEBUG) Log.d(TAG, "All LED active, pause playing animation | name: " + name);
-                    while (StatusManager.isAllLedActive()) {}
+                    while (StatusManager.isAllLedActive() && StatusManager.isCallLedEnabled()) {
+                        try {
+                            Thread.sleep(50);
+                        } catch (InterruptedException ignored) {
+                            break;
+                        }
+                    }
                 }
             }
         }
@@ -675,17 +702,17 @@ public final class AnimationManager {
         if (!check("progress", wait))
             return;
 
-        acquireWakeLock(context);
-
-        StatusManager.setAnimationActive(true);
-        StatusManager.setProgressAnimationActive(true);
-        StatusManager.setProgressType(progressType);
-
         int[] progressArray = StatusManager.getProgressArray();
         if (progressArray == null) {
             if (DEBUG) Log.d(TAG, "Progress array is null, cannot play animation");
             return;
         }
+
+        acquireWakeLock(context);
+
+        StatusManager.setAnimationActive(true);
+        StatusManager.setProgressAnimationActive(true);
+        StatusManager.setProgressType(progressType);
 
         int amount = (int) Math.round((progressPercent / 100D) * progressArray.length);
         int last = StatusManager.getProgressLedLast();

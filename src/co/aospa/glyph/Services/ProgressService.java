@@ -21,6 +21,7 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.media.MediaMetadata;
 import android.media.session.MediaController;
 import android.media.session.MediaSessionManager;
 import android.media.session.PlaybackState;
@@ -34,6 +35,7 @@ import co.aospa.glyph.Manager.AnimationManager;
 import co.aospa.glyph.Manager.SettingsManager;
 import co.aospa.glyph.Manager.StatusManager;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -57,10 +59,14 @@ public class ProgressService extends Service {
     private MediaSessionManager mMediaSessionManager;
 
     private Map<String, ProgressInfo> mActiveProgress = new HashMap<>();
+    private final List<MediaController> mTrackedControllers = new ArrayList<>();
     private int mLastDisplayedProgress = -1;
     private String mLastDisplayedKey = null;
 
     private int mLastMediaProgress = 0;
+    private boolean mProgressPolling = false;
+    private boolean mMediaPolling = false;
+    private boolean mSessionsListenerRegistered = false;
 
     private Runnable mProgressChecker;
     private Runnable mMediaProgressChecker;
@@ -110,6 +116,30 @@ public class ProgressService extends Service {
 
         mMediaSessionManager = (MediaSessionManager) getSystemService(Context.MEDIA_SESSION_SERVICE);
 
+        mProgressChecker = new Runnable() {
+            @Override
+            public void run() {
+                checkProgressNotifications();
+                if (mProgressPolling && SettingsManager.isGlyphProgressEnabled()
+                        && !mActiveProgress.isEmpty()) {
+                    mThreadHandler.postDelayed(this, 500);
+                } else {
+                    mProgressPolling = false;
+                }
+            }
+        };
+
+        mMediaProgressChecker = new Runnable() {
+            @Override
+            public void run() {
+                if (checkMediaProgress() && mMediaPolling) {
+                    mThreadHandler.postDelayed(this, 1000);
+                } else {
+                    mMediaPolling = false;
+                }
+            }
+        };
+
         IntentFilter progressFilter = new IntentFilter();
         progressFilter.addAction(ACTION_PROGRESS_NOTIFICATION);
         progressFilter.addAction(ACTION_PROGRESS_REMOVED);
@@ -120,19 +150,19 @@ public class ProgressService extends Service {
         } catch (Exception e) {
             Log.e(TAG, "Failed to register BroadcastReceiver", e);
         }
-
-        startProgressMonitoring();
     }
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         if (DEBUG) Log.d(TAG, "Starting service");
-        if (SettingsManager.isGlyphProgressMediaEnabled()) {
-            if (DEBUG) Log.d(TAG, "Starting media progress monitoring");
-            startMediaProgressMonitoring();
-        } else {
-            stopMediaProgressMonitoring();
-        }
+        mThreadHandler.post(() -> {
+            if (SettingsManager.isGlyphProgressMediaEnabled()) {
+                if (DEBUG) Log.d(TAG, "Starting media progress monitoring");
+                startMediaProgressMonitoringLocked();
+            } else {
+                stopMediaProgressMonitoringLocked();
+            }
+        });
         return START_STICKY;
     }
 
@@ -144,9 +174,11 @@ public class ProgressService extends Service {
         } catch (Exception e) {
             Log.e(TAG, "Error unregistering receiver", e);
         }
-        stopProgressMonitoring();
-        stopMediaProgressMonitoring();
-        mThreadHandler.post(dismissProgress);
+        mThreadHandler.post(() -> {
+            stopProgressMonitoringLocked();
+            stopMediaProgressMonitoringLocked();
+            dismissProgress.run();
+        });
         thread.quitSafely();
         super.onDestroy();
     }
@@ -156,26 +188,33 @@ public class ProgressService extends Service {
         return null;
     }
 
-    private void startProgressMonitoring() {
+    private void ensureProgressMonitoringLocked() {
+        if (!SettingsManager.isGlyphProgressEnabled() || mProgressPolling || mActiveProgress.isEmpty()) {
+            return;
+        }
         if (DEBUG) Log.d(TAG, "Starting progress monitoring");
-        mProgressChecker = new Runnable() {
-            @Override
-            public void run() {
-                checkProgressNotifications();
-                mThreadHandler.postDelayed(this, 500);
-            }
-        };
+        mProgressPolling = true;
+        mThreadHandler.removeCallbacks(mProgressChecker);
         mThreadHandler.post(mProgressChecker);
     }
 
-    private void stopProgressMonitoring() {
+    private void stopProgressMonitoringLocked() {
+        mProgressPolling = false;
         if (mProgressChecker != null) {
             mThreadHandler.removeCallbacks(mProgressChecker);
         }
     }
 
     private void checkProgressNotifications() {
-        if (!SettingsManager.isGlyphProgressEnabled()) return;
+        if (!SettingsManager.isGlyphProgressEnabled()) {
+            mActiveProgress.clear();
+            if (mLastDisplayedProgress != -1) {
+                mLastDisplayedProgress = -1;
+                mLastDisplayedKey = null;
+                dismissProgressIfNeeded();
+            }
+            return;
+        }
 
         try {
             long currentTime = System.currentTimeMillis();
@@ -216,30 +255,125 @@ public class ProgressService extends Service {
         }
     }
 
-    private void startMediaProgressMonitoring() {
-        if (!SettingsManager.isGlyphProgressMediaEnabled()) return;
+    private final MediaSessionManager.OnActiveSessionsChangedListener mSessionsListener =
+            controllers -> bindControllersLocked(controllers);
 
-        mMediaProgressChecker = new Runnable() {
-            @Override
-            public void run() {
+    private final MediaController.Callback mControllerCallback = new MediaController.Callback() {
+        @Override
+        public void onPlaybackStateChanged(PlaybackState state) {
+            updateMediaPollingLocked();
+        }
+
+        @Override
+        public void onMetadataChanged(MediaMetadata metadata) {
+            if (mMediaPolling) {
                 checkMediaProgress();
-                mThreadHandler.postDelayed(this, 1000);
             }
-        };
-        mThreadHandler.post(mMediaProgressChecker);
+        }
+
+        @Override
+        public void onSessionDestroyed() {
+            refreshControllersLocked();
+        }
+    };
+
+    private void startMediaProgressMonitoringLocked() {
+        if (!SettingsManager.isGlyphProgressMediaEnabled() || mMediaSessionManager == null) return;
+
+        ComponentName notificationListener = new ComponentName(mContext,
+                co.aospa.glyph.Services.NotificationService.class);
+        if (!mSessionsListenerRegistered) {
+            try {
+                mMediaSessionManager.addOnActiveSessionsChangedListener(
+                        mSessionsListener, notificationListener, mThreadHandler);
+                mSessionsListenerRegistered = true;
+            } catch (Exception e) {
+                Log.e(TAG, "Error registering media sessions listener", e);
+            }
+        }
+        refreshControllersLocked();
     }
 
-    private void stopMediaProgressMonitoring() {
-        if (mMediaProgressChecker != null) {
+    private void refreshControllersLocked() {
+        if (mMediaSessionManager == null) return;
+        try {
+            ComponentName notificationListener = new ComponentName(mContext,
+                    co.aospa.glyph.Services.NotificationService.class);
+            bindControllersLocked(mMediaSessionManager.getActiveSessions(notificationListener));
+        } catch (Exception e) {
+            Log.e(TAG, "Error refreshing active media controllers", e);
+            bindControllersLocked(null);
+        }
+    }
+
+    private void bindControllersLocked(List<MediaController> controllers) {
+        for (MediaController controller : mTrackedControllers) {
+            try {
+                controller.unregisterCallback(mControllerCallback);
+            } catch (Exception ignored) {}
+        }
+        mTrackedControllers.clear();
+
+        if (controllers != null) {
+            for (MediaController controller : controllers) {
+                try {
+                    controller.registerCallback(mControllerCallback, mThreadHandler);
+                    mTrackedControllers.add(controller);
+                } catch (Exception e) {
+                    Log.e(TAG, "Error registering media controller callback", e);
+                }
+            }
+        }
+        updateMediaPollingLocked();
+    }
+
+    private void updateMediaPollingLocked() {
+        if (!SettingsManager.isGlyphProgressMediaEnabled()) {
+            stopMediaProgressMonitoringLocked();
+            return;
+        }
+        MediaController active = getActiveMediaController();
+        if (active != null && SettingsManager.isMediaPackageWhitelisted(active.getPackageName())) {
+            if (!mMediaPolling) {
+                mMediaPolling = true;
+                mThreadHandler.removeCallbacks(mMediaProgressChecker);
+                mThreadHandler.post(mMediaProgressChecker);
+            }
+        } else {
+            mMediaPolling = false;
             mThreadHandler.removeCallbacks(mMediaProgressChecker);
-            if (StatusManager.getProgressType() == 2) {
-                mThreadHandler.post(dismissProgress);
+            if (mLastMediaProgress > 0 || StatusManager.getProgressType() == 2) {
+                mLastMediaProgress = 0;
+                dismissProgressIfNeeded();
             }
         }
     }
 
-    private void checkMediaProgress() {
-        if (!SettingsManager.isGlyphProgressMediaEnabled()) return;
+    private void stopMediaProgressMonitoringLocked() {
+        mMediaPolling = false;
+        if (mMediaProgressChecker != null) {
+            mThreadHandler.removeCallbacks(mMediaProgressChecker);
+        }
+        if (mSessionsListenerRegistered && mMediaSessionManager != null) {
+            try {
+                mMediaSessionManager.removeOnActiveSessionsChangedListener(mSessionsListener);
+            } catch (Exception ignored) {}
+            mSessionsListenerRegistered = false;
+        }
+        for (MediaController controller : mTrackedControllers) {
+            try {
+                controller.unregisterCallback(mControllerCallback);
+            } catch (Exception ignored) {}
+        }
+        mTrackedControllers.clear();
+        mLastMediaProgress = 0;
+        if (StatusManager.getProgressType() == 2) {
+            mThreadHandler.post(dismissProgress);
+        }
+    }
+
+    private boolean checkMediaProgress() {
+        if (!SettingsManager.isGlyphProgressMediaEnabled()) return false;
 
         try {
             MediaController controller = getActiveMediaController();
@@ -251,14 +385,14 @@ public class ProgressService extends Service {
                     if (StatusManager.getProgressType() == 2) {
                         mThreadHandler.post(dismissProgress);
                     }
-                    return;
+                    return false;
                 }
                 PlaybackState state = controller.getPlaybackState();
 
                 if (state.getState() == PlaybackState.STATE_PLAYING) {
                     long position = state.getPosition();
                     long duration = controller.getMetadata() != null ?
-                            controller.getMetadata().getLong(android.media.MediaMetadata.METADATA_KEY_DURATION) : 0;
+                            controller.getMetadata().getLong(MediaMetadata.METADATA_KEY_DURATION) : 0;
 
                     if (duration > 0) {
                         int progress = (int) ((position * 100L) / duration);
@@ -273,6 +407,7 @@ public class ProgressService extends Service {
                             }
                         }
                     }
+                    return true;
                 } else {
                     if (mLastMediaProgress > 0) {
                         mLastMediaProgress = 0;
@@ -288,9 +423,16 @@ public class ProgressService extends Service {
         } catch (Exception e) {
             Log.e(TAG, "Error checking media progress", e);
         }
+        return false;
     }
 
     private MediaController getActiveMediaController() {
+        for (MediaController controller : mTrackedControllers) {
+            PlaybackState state = controller.getPlaybackState();
+            if (state != null && state.getState() == PlaybackState.STATE_PLAYING) {
+                return controller;
+            }
+        }
         try {
             ComponentName notificationListener = new ComponentName(mContext, 
                 co.aospa.glyph.Services.NotificationService.class);
@@ -345,10 +487,12 @@ public class ProgressService extends Service {
                 int max = intent.getIntExtra(EXTRA_MAX, 100);
 
                 if (packageName != null && notificationId != -1) {
-                    ProgressInfo info = new ProgressInfo(packageName, notificationId, progress, max);
-                    mActiveProgress.put(info.getKey(), info);
-                    
-                    if (DEBUG) Log.d(TAG, "Progress stored: " + info.getKey() + " = " + info.getProgressPercent() + "%");
+                    mThreadHandler.post(() -> {
+                        ProgressInfo info = new ProgressInfo(packageName, notificationId, progress, max);
+                        mActiveProgress.put(info.getKey(), info);
+                        if (DEBUG) Log.d(TAG, "Progress stored: " + info.getKey() + " = " + info.getProgressPercent() + "%");
+                        ensureProgressMonitoringLocked();
+                    });
                 }
             } else if (ACTION_PROGRESS_REMOVED.equals(action)) {
                 String packageName = intent.getStringExtra(EXTRA_PACKAGE_NAME);
@@ -356,15 +500,18 @@ public class ProgressService extends Service {
 
                 if (packageName != null && notificationId != -1) {
                     String key = packageName + ":" + notificationId;
-                    mActiveProgress.remove(key);
-                    
-                    if (DEBUG) Log.d(TAG, "Progress removed: " + key);
-                    
-                    if (key.equals(mLastDisplayedKey)) {
-                        mLastDisplayedProgress = -1;
-                        mLastDisplayedKey = null;
-                        dismissProgressIfNeeded();
-                    }
+                    mThreadHandler.post(() -> {
+                        mActiveProgress.remove(key);
+                        if (DEBUG) Log.d(TAG, "Progress removed: " + key);
+                        if (key.equals(mLastDisplayedKey)) {
+                            mLastDisplayedProgress = -1;
+                            mLastDisplayedKey = null;
+                            dismissProgressIfNeeded();
+                        }
+                        if (mActiveProgress.isEmpty()) {
+                            stopProgressMonitoringLocked();
+                        }
+                    });
                 }
             }
         }

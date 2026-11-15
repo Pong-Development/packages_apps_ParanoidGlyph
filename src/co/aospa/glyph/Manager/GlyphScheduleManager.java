@@ -334,6 +334,7 @@ public final class GlyphScheduleManager {
     private static void updateTorchTile(Context context) {
         try {
             Intent intent = new Intent("co.aospa.glyph.UPDATE_TORCH_TILE");
+            intent.setPackage(context.getPackageName());
             context.sendBroadcast(intent);
         } catch (Exception e) {
             Log.e(TAG, "Failed to update torch tile", e);

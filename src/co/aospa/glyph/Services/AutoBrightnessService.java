@@ -40,7 +40,7 @@ public class AutoBrightnessService extends Service {
 
     private SensorManager mSensorManager;
     private Sensor mLightSensor;
-    private static int sensorType;
+    private static final int MAX_REPORT_LATENCY_US = 2_000_000;
     private static final int[] AutoBrightnessLux = ResourceUtils.getIntArray("glyph_auto_brightness_levels");
     private static final int[] BrightnessValues = Constants.getBrightnessLevels();
 
@@ -52,17 +52,29 @@ public class AutoBrightnessService extends Service {
 
         // Get light sensor type
         String sensorName = ResourceUtils.getString("glyph_light_sensor");
+        Sensor fallbackSensor = null;
         List<Sensor> sensors = mSensorManager.getSensorList(Sensor.TYPE_ALL);
         for (Sensor sensor : sensors) {
             if (sensorName.equals(sensor.getStringType())) {
-                sensorType = sensor.getType();
-                break;
+                if (!sensor.isWakeUpSensor()) {
+                    mLightSensor = sensor;
+                    break;
+                }
+                if (fallbackSensor == null) {
+                    fallbackSensor = sensor;
+                }
             }
         }
-
-        mLightSensor = mSensorManager.getDefaultSensor(sensorType);
+        if (mLightSensor == null) {
+            mLightSensor = fallbackSensor;
+        }
+        if (mLightSensor == null) {
+            Log.w(TAG, "Light sensor not found: " + sensorName);
+            stopSelf();
+            return;
+        }
         mSensorManager.registerListener(mSensorEventListener,
-            mLightSensor, SensorManager.SENSOR_DELAY_NORMAL);
+            mLightSensor, SensorManager.SENSOR_DELAY_NORMAL, MAX_REPORT_LATENCY_US);
     }
 
     @Override
@@ -74,7 +86,9 @@ public class AutoBrightnessService extends Service {
     @Override
     public void onDestroy() {
         if (DEBUG) Log.d(TAG, "Destroying service");
-        mSensorManager.unregisterListener(mSensorEventListener);
+        if (mSensorManager != null) {
+            mSensorManager.unregisterListener(mSensorEventListener);
+        }
         super.onDestroy();
     }
 

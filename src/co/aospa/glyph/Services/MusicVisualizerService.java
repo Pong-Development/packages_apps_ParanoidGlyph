@@ -18,12 +18,17 @@ package co.aospa.glyph.Services;
 
 import android.app.ActivityManager;
 import android.app.Service;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.ContentResolver;
 import android.content.Intent;
 import android.database.ContentObserver;
 import android.media.AudioManager;
 import android.media.audiofx.Visualizer;
+import android.media.session.MediaController;
+import android.media.session.MediaSessionManager;
+import android.media.session.PlaybackState;
+import android.os.SystemClock;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.IBinder;
@@ -33,6 +38,8 @@ import android.util.Log;
 
 import java.util.Arrays;
 import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
 
 import co.aospa.glyph.Constants.Constants;
 import co.aospa.glyph.Manager.AnimationManager;
@@ -58,6 +65,11 @@ public class MusicVisualizerService extends Service {
     private static final long LED_FRAME_INTERVAL = 1000 / 60; // ~16ms
 
     private AudioManager mAudioManager;
+    private MediaSessionManager mMediaSessionManager;
+
+    private static final long APP_CHECK_INTERVAL_MS = 1000;
+    private long mLastAppCheck = 0;
+    private boolean mAppAllowed = true;
     private HandlerThread thread;
     private Handler mHandler;
     private Visualizer mVisualizer;
@@ -109,6 +121,7 @@ public class MusicVisualizerService extends Service {
 
         // Get audio service
         mAudioManager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+        mMediaSessionManager = (MediaSessionManager) getSystemService(Context.MEDIA_SESSION_SERVICE);
 
         // Create a visualizer with the audio session ID (0) which takes the entire output mix
         mVisualizer = new Visualizer(0);
@@ -129,7 +142,8 @@ public class MusicVisualizerService extends Service {
 
                     @Override
                     public void onFftDataCapture(Visualizer visualizer, byte[] fft, int samplingRate) {
-                        if (mAudioManager.isMusicActive() && StatusManager.isGlyphIdle()) {
+                        if (mAudioManager.isMusicActive() && StatusManager.isGlyphIdle()
+                                && isPlayingAppAllowed()) {
                             if (DEBUG) Log.d(TAG, "Music is active");
                             processAudioFFT(fft, samplingRate);
                         }
@@ -149,6 +163,43 @@ public class MusicVisualizerService extends Service {
             Arrays.fill(mPeakEnergy, 1.0);
 
         });
+    }
+
+    private boolean isPlayingAppAllowed() {
+        long now = SystemClock.elapsedRealtime();
+        if (now - mLastAppCheck < APP_CHECK_INTERVAL_MS) return mAppAllowed;
+        mLastAppCheck = now;
+
+        boolean allowed;
+        Set<String> apps = SettingsManager.getMusicVisualizerApps();
+        if (apps.isEmpty()) {
+            allowed = true;
+        } else {
+            String playing = getPlayingPackage();
+            allowed = playing != null && apps.contains(playing);
+        }
+        if (mAppAllowed && !allowed && StatusManager.isGlyphIdle()) {
+            AnimationManager.clearLEDs();
+        }
+        mAppAllowed = allowed;
+        return allowed;
+    }
+
+    private String getPlayingPackage() {
+        try {
+            List<MediaController> controllers = mMediaSessionManager.getActiveSessions(
+                    new ComponentName(this, NotificationService.class));
+            if (controllers == null) return null;
+            for (MediaController controller : controllers) {
+                PlaybackState state = controller.getPlaybackState();
+                if (state != null && state.getState() == PlaybackState.STATE_PLAYING) {
+                    return controller.getPackageName();
+                }
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "Unable to query media sessions", e);
+        }
+        return null;
     }
 
     @Override

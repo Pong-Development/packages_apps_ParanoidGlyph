@@ -32,7 +32,13 @@
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
     <uses-permission android:name="android.permission.BIND_INCALL_SERVICE" />
 
+    <protected-broadcast android:name="co.aospa.glyph.UPDATE_TORCH_TILE" />
+    <protected-broadcast android:name="co.aospa.glyph.UPDATE_MAIN_SWITCH" />
+    <protected-broadcast android:name="co.aospa.glyph.PROGRESS_NOTIFICATION" />
+    <protected-broadcast android:name="co.aospa.glyph.PROGRESS_REMOVED" />
+
     <application
+        android:name=".GlyphApplication"
         android:label="@string/glyph_settings_app_name"
         android:persistent="true"
         android:defaultToDeviceProtectedStorage="true"
@@ -191,7 +197,7 @@
             android:configChanges="orientation|screenSize"
             android:exported="true"
             android:label="@string/glyph_settings_title"
-            android:theme="@style/Theme.SubSettingsBase.Expressive">
+            android:theme="@style/Theme.Glyph">
             <intent-filter>
                 <action android:name="android.service.quicksettings.action.QS_TILE_PREFERENCES" />
             </intent-filter>
@@ -250,13 +256,13 @@
             android:name=".Settings.SubSettingsActivity"
             android:configChanges="orientation|screenSize"
             android:exported="false"
-            android:theme="@style/Theme.SubSettingsBase.Expressive" />
+            android:theme="@style/Theme.Glyph" />
 
         <activity
             android:name=".Settings.AnimationSettingsActivity"
             android:configChanges="orientation|screenSize"
             android:exported="false"
-            android:theme="@style/Theme.SubSettingsBase.Expressive">
+            android:theme="@style/Theme.Glyph">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
             </intent-filter>
@@ -266,17 +272,7 @@
             android:name=".Settings.ScheduleSettingsActivity"
             android:configChanges="orientation|screenSize"
             android:exported="false"
-            android:theme="@style/Theme.SubSettingsBase.Expressive">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-            </intent-filter>
-        </activity>
-        
-        <activity
-            android:name=".Settings.ScheduleSettingsActivity"
-            android:configChanges="orientation|screenSize"
-            android:exported="false"
-            android:theme="@style/Theme.SubSettingsBase.Expressive">
+            android:theme="@style/Theme.Glyph">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
             </intent-filter>
@@ -286,7 +282,7 @@
             android:name=".Settings.EssentialRuleEditorActivity"
             android:configChanges="orientation|screenSize"
             android:exported="false"
-            android:theme="@style/Theme.SubSettingsBase.Expressive">
+            android:theme="@style/Theme.Glyph">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
             </intent-filter>
