@@ -25,8 +25,10 @@ import com.android.internal.util.ArrayUtils;
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.io.StringReader;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Iterator;
+import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
@@ -44,6 +46,7 @@ public final class AnimationManager {
 
     private static final String TAG = "GlyphAnimationManager";
     private static final boolean DEBUG = true;
+    private static final long FRAME_DURATION_NS = 16_666_667L;
     private static final long WAKELOCK_TIMEOUT_MS = 15_000L;
     private static final Object sWakeLockMonitor = new Object();
     private static PowerManager.WakeLock sWakeLock;
@@ -125,6 +128,18 @@ public final class AnimationManager {
                 || (Objects.equals(name, "progress") && StatusManager.isVolumeAnimationActive());
     }
 
+    private static long paceFrame(long nextFrameNs) throws InterruptedException {
+        nextFrameNs += FRAME_DURATION_NS;
+        long nowNs = System.nanoTime();
+        long remainingNs = nextFrameNs - nowNs;
+        if (remainingNs > 0) {
+            Thread.sleep(remainingNs / 1_000_000L, (int) (remainingNs % 1_000_000L));
+        } else if (remainingNs < -FRAME_DURATION_NS * 3) {
+            nextFrameNs = nowNs;
+        }
+        return nextFrameNs;
+    }
+
     public static void playExternalCsv(String csv, String name)  {
         if (!check(name, false))
             return;
@@ -135,17 +150,19 @@ public final class AnimationManager {
         BufferedReader reader = new BufferedReader(new StringReader(csv));
         try {
             Iterator<String> it = AnimationUtils.iterateCsvLines(reader, false, false);
+            long nextFrameNs = System.nanoTime();
             while (it.hasNext()) {
                 if (checkInterruption("csv")) throw new InterruptedException();
-                String[] pattern = it.next().split(",");
+                String line = it.next();
+                String[] pattern = line.split(",");
                 if (ArrayUtils.contains(Constants.getSupportedAnimationPatternLengths(), pattern.length)) {
                     updateLedFrame(pattern);
                 } else {
                     if (DEBUG)
-                        Log.d(TAG, "Animation line length mismatch | name: " + name + " | line: " + it.next());
+                        Log.d(TAG, "Animation line length mismatch | name: " + name + " | line: " + line);
                     throw new InterruptedException();
                 }
-                Thread.sleep(16, 666000);
+                nextFrameNs = paceFrame(nextFrameNs);
             }
         } catch (Exception e) {
             if (DEBUG)
@@ -194,16 +211,18 @@ public final class AnimationManager {
         try (BufferedReader reader = new BufferedReader(new InputStreamReader(
                 ResourceUtils.getAnimation(name)))) {
             Iterator<String> it = AnimationUtils.iterateCsvLines(reader, reverse, shouldAlternate);
+            long nextFrameNs = System.nanoTime();
             while (it.hasNext()) {
                 if (checkInterruption("csv")) throw new InterruptedException();
-                String[] pattern = it.next().split(",");
+                String line = it.next();
+                String[] pattern = line.split(",");
                 if (ArrayUtils.contains(Constants.getSupportedAnimationPatternLengths(), pattern.length)) {
                     updateLedFrame(pattern);
                 } else {
-                    if (DEBUG) Log.d(TAG, "Animation line length mismatch | name: " + name + " | line: " + it.next());
+                    if (DEBUG) Log.d(TAG, "Animation line length mismatch | name: " + name + " | line: " + line);
                     throw new InterruptedException();
                 }
-                Thread.sleep(16, 666000);
+                nextFrameNs = paceFrame(nextFrameNs);
             }
         } catch (Exception e) {
             if (DEBUG) Log.d(TAG, "Exception while playing animation | name: " + name + " | exception: " + e);
@@ -393,35 +412,58 @@ public final class AnimationManager {
 
         StatusManager.setCallLedActive(true);
 
-        while (StatusManager.isCallLedEnabled()) {
+        try {
+            List<String[]> frames = new ArrayList<>();
+            int[] supportedLengths = Constants.getSupportedAnimationPatternLengths();
             try (BufferedReader reader = new BufferedReader(new InputStreamReader(
                     ResourceUtils.getCallAnimation(name)))) {
                 Iterator<String> it = AnimationUtils.iterateCsvLines(reader, reversed);
                 while (it.hasNext()) {
-                    if (checkInterruption("call")) throw new InterruptedException();
-                    String[] pattern = it.next().split(",");
-                    if (ArrayUtils.contains(Constants.getSupportedAnimationPatternLengths(), pattern.length)) {
-                        updateLedFrame(pattern);
+                    String line = it.next();
+                    String[] pattern = line.split(",");
+                    if (ArrayUtils.contains(supportedLengths, pattern.length)) {
+                        frames.add(pattern);
                     } else {
-                        if (DEBUG) Log.d(TAG, "Animation line length mismatch | name: " + name + " | line: " + it.next());
-                        throw new InterruptedException();
+                        if (DEBUG) Log.d(TAG, "Animation line length mismatch | name: " + name + " | line: " + line);
+                        return;
                     }
-                    Thread.sleep(16, 666000);
                 }
             } catch (Exception e) {
-                if (DEBUG) Log.d(TAG, "Exception while playing animation | name: " + name + " | exception: " + e);
-            } finally {
-                if (StatusManager.isAllLedActive()) {
-                    if (DEBUG) Log.d(TAG, "All LED active, pause playing animation | name: " + name);
-                    while (StatusManager.isAllLedActive() && StatusManager.isCallLedEnabled()) {
-                        try {
-                            Thread.sleep(50);
-                        } catch (InterruptedException ignored) {
-                            break;
+                if (DEBUG) Log.d(TAG, "Exception while loading animation | name: " + name + " | exception: " + e);
+                return;
+            }
+
+            if (frames.isEmpty())
+                return;
+
+            long nextFrameNs = System.nanoTime();
+            while (StatusManager.isCallLedEnabled()) {
+                try {
+                    for (String[] pattern : frames) {
+                        if (checkInterruption("call")) throw new InterruptedException();
+                        updateLedFrame(pattern);
+                        nextFrameNs = paceFrame(nextFrameNs);
+                    }
+                } catch (Exception e) {
+                    if (DEBUG) Log.d(TAG, "Exception while playing animation | name: " + name + " | exception: " + e);
+                } finally {
+                    if (StatusManager.isAllLedActive()) {
+                        if (DEBUG) Log.d(TAG, "All LED active, pause playing animation | name: " + name);
+                        while (StatusManager.isAllLedActive() && StatusManager.isCallLedEnabled()) {
+                            try {
+                                Thread.sleep(50);
+                            } catch (InterruptedException ignored) {
+                                break;
+                            }
                         }
+                        nextFrameNs = System.nanoTime();
                     }
                 }
             }
+        } finally {
+            if (!StatusManager.isAllLedActive())
+                clearLEDs();
+            StatusManager.setCallLedActive(false);
         }
     }
 
