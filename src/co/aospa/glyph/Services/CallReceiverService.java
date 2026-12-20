@@ -17,22 +17,25 @@
 package co.aospa.glyph.Services;
 
 import android.content.Intent;
-import android.database.Cursor;
 import android.media.AudioManager;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.IBinder;
 import android.os.Looper;
-import android.provider.ContactsContract;
 import android.telecom.Call;
 import android.telecom.InCallService;
 import android.telecom.PhoneAccountHandle;
+import android.telephony.TelephonyManager;
 import android.util.Log;
 
+import java.util.HashSet;
+import java.util.Objects;
+import java.util.Set;
+
+import co.aospa.glyph.Constants.Constants;
 import co.aospa.glyph.Manager.AnimationManager;
 import co.aospa.glyph.Manager.SettingsManager;
-import co.aospa.glyph.Constants.Constants;
 import co.aospa.glyph.Utils.ResourceUtils;
 
 public class CallReceiverService extends InCallService {
@@ -41,46 +44,23 @@ public class CallReceiverService extends InCallService {
     private static final boolean DEBUG = true;
 
     private AudioManager mAudioManager;
+    private TelephonyManager mTelephonyManager;
 
     private HandlerThread thread;
     private Handler mThreadHandler;
 
-    private int contactId = 0;
-    private String callingPkg = null;
-
-    private final Runnable playCall = new Runnable() {
-        @Override
-        public void run() {
-            if (contactId != 0
-                    && SettingsManager.contactHasGlyphCallConfig(contactId)) {
-                AnimationManager.playCall(
-                        SettingsManager.getGlyphCallAnimation(contactId),
-                        SettingsManager.isGlyphCallAnimationReversed(contactId)
-                );
-            } else if (callingPkg != null && SettingsManager.appHasGlyphCallConfig(callingPkg)) {
-                if (SettingsManager.isGlyphCallEnabled(callingPkg)) {
-                    AnimationManager.playCall(
-                            SettingsManager.getGlyphCallAnimation(callingPkg),
-                            SettingsManager.isGlyphCallAnimationReversed(callingPkg)
-                    );
-                }
-            } else {
-                AnimationManager.playCall(
-                        SettingsManager.getGlyphCallAnimation(),
-                        SettingsManager.isGlyphCallAnimationReversed()
-                );
-            }
-        }
-    };
+    private final Set<Call> mRingingCalls = new HashSet<>();
+    private String mActiveAnimation = null;
+    private boolean mActiveReversed = false;
+    private boolean mSilenced = false;
 
     @Override
     public void onCallAdded(Call call) {
         super.onCallAdded(call);
 
         if (call.getDetails().getState() == Call.STATE_RINGING) {
-            tryContactId(call.getDetails());
-            getCallingPkg(call);
-            enableCallAnimation();
+            mRingingCalls.add(call);
+            handleRingingCall(call);
         }
 
         call.registerCallback(new Call.Callback() {
@@ -88,12 +68,15 @@ public class CallReceiverService extends InCallService {
             public void onStateChanged(Call call, int state) {
                 switch (state) {
                     case Call.STATE_RINGING:
-                        tryContactId(call.getDetails());
-                        getCallingPkg(call);
-                        enableCallAnimation();
+                        mRingingCalls.add(call);
+                        handleRingingCall(call);
                         break;
                     case Call.STATE_ACTIVE, Call.STATE_DISCONNECTED:
-                        disableCallAnimation();
+                        mRingingCalls.remove(call);
+                        if (mRingingCalls.isEmpty()) {
+                            mSilenced = false;
+                            disableCallAnimation();
+                        }
                         break;
                 }
             }
@@ -102,8 +85,12 @@ public class CallReceiverService extends InCallService {
 
     @Override
     public void onCreate() {
-
+        super.onCreate();
         if (DEBUG) Log.d(TAG, "Creating service");
+
+        if (Constants.CONTEXT == null) {
+            Constants.CONTEXT = getApplicationContext();
+        }
 
         thread = new HandlerThread("CallReceiverService");
         thread.start();
@@ -111,16 +98,24 @@ public class CallReceiverService extends InCallService {
         mThreadHandler = new Handler(looper);
 
         mAudioManager = getSystemService(AudioManager.class);
+        mTelephonyManager = getSystemService(TelephonyManager.class);
         mAudioManager.addOnModeChangedListener(
                 getMainExecutor(), mAudioManagerOnModeChangedListener);
     }
 
     @Override
-    public IBinder onBind(Intent intent) {
-
+    public int onStartCommand(Intent intent, int flags, int startId) {
         if (Constants.CONTEXT == null) {
-            Constants.CONTEXT = getApplicationContext(); 
-        } 
+            Constants.CONTEXT = getApplicationContext();
+        }
+        return START_STICKY;
+    }
+
+    @Override
+    public IBinder onBind(Intent intent) {
+        if (Constants.CONTEXT == null) {
+            Constants.CONTEXT = getApplicationContext();
+        }
         if (!SettingsManager.isGlyphCallEnabled()) {
             return null;
         }
@@ -131,12 +126,17 @@ public class CallReceiverService extends InCallService {
     @Override
     public void onCallRemoved(Call call) {
         super.onCallRemoved(call);
-        disableCallAnimation();
+        mRingingCalls.remove(call);
+        if (mRingingCalls.isEmpty()) {
+            mSilenced = false;
+            disableCallAnimation();
+        }
     }
 
     @Override
     public void onSilenceRinger() {
         if (DEBUG) Log.d(TAG, "onSilenceRinger");
+        mSilenced = true;
         if (SettingsManager.isGlyphCallStopOnSilenceEnabled()) {
             disableCallAnimation();
         }
@@ -146,58 +146,119 @@ public class CallReceiverService extends InCallService {
     public void onDestroy() {
         if (DEBUG) Log.d(TAG, "Destroying service");
         mAudioManager.removeOnModeChangedListener(mAudioManagerOnModeChangedListener);
+        mRingingCalls.clear();
+        mSilenced = false;
         disableCallAnimation();
         thread.quit();
         super.onDestroy();
     }
 
-    private void getCallingPkg(Call call) {
+    private String getCallingPkg(Call call) {
         PhoneAccountHandle handle = call.getDetails().getAccountHandle();
         if (handle != null) {
-            callingPkg = handle.getComponentName().getPackageName();
-            Log.d("TAG", "Call from package: " + callingPkg);
+            String pkg = handle.getComponentName().getPackageName();
+            if (DEBUG) Log.d(TAG, "Call from package: " + pkg);
+            return pkg;
         }
+        return null;
     }
 
-    private void tryContactId(Call.Details details) {
+    private int resolveContactId(Call.Details details) {
         Uri handle = details.getHandle();
-        String number = "";
-        if (handle == null) return;
-
-        String scheme = handle.getScheme();
-
-        if ("tel".equals(scheme)) {
-            number = handle.getSchemeSpecificPart();
+        if (handle == null || !"tel".equals(handle.getScheme())) {
+            return 0;
         }
 
-        if (number == null || number.isEmpty()) return;
+        String number = handle.getSchemeSpecificPart();
+        if (number == null || number.isEmpty()) {
+            return 0;
+        }
 
         String id = ResourceUtils.getContactIdForNumber(number);
-        if (id != null) {
-            contactId = Integer.parseInt(id);
-        } else {
-            contactId = 0;
-        }
-
+        return id != null ? Integer.parseInt(id) : 0;
     }
 
-    private void enableCallAnimation() {
-        if (DEBUG) Log.d(TAG, "enableCallAnimation");
-        mThreadHandler.post(playCall);
+    private void handleRingingCall(Call call) {
+        if (!SettingsManager.isGlyphCallEnabled()) {
+            disableCallAnimation();
+            return;
+        }
+        if (mSilenced && SettingsManager.isGlyphCallStopOnSilenceEnabled()) {
+            return;
+        }
+
+        int contactId = resolveContactId(call.getDetails());
+        String callingPkg = getCallingPkg(call);
+
+        String anim;
+        boolean reversed;
+        if (contactId != 0 && SettingsManager.contactHasGlyphCallConfig(contactId)) {
+            anim = SettingsManager.getGlyphCallAnimation(contactId);
+            reversed = SettingsManager.isGlyphCallAnimationReversed(contactId);
+        } else if (callingPkg != null && !SettingsManager.isGlyphCallEnabled(callingPkg)) {
+            disableCallAnimation();
+            return;
+        } else if (callingPkg != null && SettingsManager.appHasGlyphCallConfig(callingPkg)) {
+            anim = SettingsManager.getGlyphCallAnimation(callingPkg);
+            reversed = SettingsManager.isGlyphCallAnimationReversed(callingPkg);
+        } else {
+            anim = SettingsManager.getGlyphCallAnimation();
+            reversed = SettingsManager.isGlyphCallAnimationReversed();
+        }
+
+        startCallAnimation(anim, reversed);
+    }
+
+    private void startCallAnimation(String anim, boolean reversed) {
+        if (mActiveAnimation != null
+                && Objects.equals(mActiveAnimation, anim)
+                && mActiveReversed == reversed) {
+            return;
+        }
+        if (mActiveAnimation != null) {
+            disableCallAnimation();
+        }
+        if (DEBUG) Log.d(TAG, "enableCallAnimation: " + anim);
+        mActiveAnimation = anim;
+        mActiveReversed = reversed;
+        mThreadHandler.post(() -> AnimationManager.playCall(anim, reversed));
     }
 
     private void disableCallAnimation() {
         if (DEBUG) Log.d(TAG, "disableCallAnimation");
-        if (mThreadHandler.hasCallbacks(playCall))
-            mThreadHandler.removeCallbacks(playCall);
+        mThreadHandler.removeCallbacksAndMessages(null);
+        mActiveAnimation = null;
+        mActiveReversed = false;
         AnimationManager.stopCall();
+    }
+
+    private boolean isTelephonyRinging() {
+        if (mTelephonyManager == null) {
+            return false;
+        }
+        try {
+            return mTelephonyManager.getCallState() == TelephonyManager.CALL_STATE_RINGING;
+        } catch (SecurityException e) {
+            return false;
+        }
     }
 
     private final AudioManager.OnModeChangedListener mAudioManagerOnModeChangedListener
             = mode -> {
-                if (mode != AudioManager.MODE_RINGTONE
-                        && SettingsManager.isGlyphCallStopOnSilenceEnabled()) {
-                    if (DEBUG) Log.d(TAG, "mAudioManagerOnModeChangedListener: " + mode);
+                if (DEBUG) Log.d(TAG, "mAudioManagerOnModeChangedListener: " + mode);
+                if (mode == AudioManager.MODE_RINGTONE) {
+                    mSilenced = false;
+                    if (SettingsManager.isGlyphCallEnabled() && mActiveAnimation == null) {
+                        startCallAnimation(
+                                SettingsManager.getGlyphCallAnimation(),
+                                SettingsManager.isGlyphCallAnimationReversed());
+                    }
+                } else if (mode == AudioManager.MODE_IN_CALL
+                        || mode == AudioManager.MODE_IN_COMMUNICATION) {
+                    mSilenced = false;
+                    disableCallAnimation();
+                } else if (SettingsManager.isGlyphCallStopOnSilenceEnabled()
+                        || (mRingingCalls.isEmpty() && !isTelephonyRinging())) {
                     disableCallAnimation();
                 }
             };

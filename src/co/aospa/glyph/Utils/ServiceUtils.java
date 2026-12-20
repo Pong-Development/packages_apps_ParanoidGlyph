@@ -88,6 +88,12 @@ public final class ServiceUtils {
                 UserHandle.CURRENT);
     }
 
+    private static void startCallReceiverService() {
+        if (DEBUG) Log.d(TAG, "Starting Glyph call receiver service");
+        getContext().startServiceAsUser(new Intent(getContext(), CallReceiverService.class),
+                UserHandle.CURRENT);
+    }
+
     private static void stopCallReceiverService() {
         if (DEBUG) Log.d(TAG, "Stopping Glyph call receiver service");
         getContext().stopServiceAsUser(new Intent(getContext(), CallReceiverService.class),
@@ -252,6 +258,11 @@ public final class ServiceUtils {
         }
 
         if (glyphEnabled) {
+            if (SettingsManager.isGlyphCallEnabled()) {
+                startCallReceiverService();
+            } else {
+                stopCallReceiverService();
+            }
             if (SettingsManager.isGlyphChargingEnabled()) {
                 startChargingService();
             } else {
