@@ -329,6 +329,7 @@ fun AnimationScreen(route: Route.Animation) {
         val toneSync: Boolean,
         val flipPlay: Boolean,
         val ringer: String,
+        val stopOnSilence: Boolean,
     )
 
     val snap = remember(ticker.value) {
@@ -341,6 +342,7 @@ fun AnimationScreen(route: Route.Animation) {
             toneSync = prefs.getBoolean(Constants.GLYPH_NOTIFS_TONE_SYNC, false),
             flipPlay = prefs.getBoolean(Constants.GLYPH_FLIP_SUB_ANIMATION_ENABLE, true),
             ringer = prefs.getString(Constants.GLYPH_FLIP_SUB_RINGER_MODE, "-1") ?: "-1",
+            stopOnSilence = prefs.getBoolean(Constants.GLYPH_CALL_STOP_ON_SILENCE, true),
         )
     }
     val alternate = cfg.isFlip && snap.value == Constants.GLYPH_NOTIF_ANIMATION_ALTERNATE
@@ -558,6 +560,18 @@ fun AnimationScreen(route: Route.Animation) {
                 }
             }
             if (cfg.isCall && cfg.isGlobal) {
+                item("stop_on_silence") { shape ->
+                    SwitchPref(
+                        shape = shape,
+                        title = stringResource(R.string.glyph_settings_call_stop_on_silence_toggle_title),
+                        summary = stringResource(R.string.glyph_settings_call_stop_on_silence_toggle_summary),
+                        icon = R.drawable.ic_ring_volume,
+                        checked = snap.stopOnSilence,
+                        onCheckedChange = {
+                            prefs.edit().putBoolean(Constants.GLYPH_CALL_STOP_ON_SILENCE, it).apply()
+                        },
+                    )
+                }
                 item("contact") { shape ->
                     ClickPref(
                         shape = shape,

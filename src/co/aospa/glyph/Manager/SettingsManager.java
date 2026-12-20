@@ -148,6 +148,12 @@ public final class SettingsManager {
                 Constants.GLYPH_CALL_ENABLE, 0) != 0 && isGlyphEnabled();
     }
 
+    public static boolean isGlyphCallStopOnSilenceEnabled() {
+        Context ctx = getContext();
+        return PreferenceManager.getDefaultSharedPreferences(ctx)
+                .getBoolean(Constants.GLYPH_CALL_STOP_ON_SILENCE, true);
+    }
+
     public static boolean isGlyphCallEnabled(String pkg) {
         Context ctx = getContext();
         return ctx.getSharedPreferences(Constants.GLYPH_CALL_APP_PREF_PREFIX + pkg,

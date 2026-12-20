@@ -81,6 +81,8 @@
     <string name="glyph_settings_call_toggle_title">Call animation</string>
     <string name="glyph_settings_call_toggle_summary">Flash LEDs on incoming calls</string>
     <string name="glyph_settings_call_sub_toggle_title">Enable call animation</string>
+    <string name="glyph_settings_call_stop_on_silence_toggle_title">Stop when silenced</string>
+    <string name="glyph_settings_call_stop_on_silence_toggle_summary">Stop call animation when the ringer is silenced</string>
 
     <string name="glyph_settings_call_sub_title">Third-party apps</string>
 

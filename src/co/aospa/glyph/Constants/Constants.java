@@ -54,6 +54,7 @@ public final class Constants {
     public static final String GLYPH_CALL_CATEGORY = "glyph_settings_call";
     // public static final String GLYPH_CALL_TONE_SYNC = "glyph_settings_call_ogg_sync_toggle";
     public static final String GLYPH_CALL_ENABLE = "glyph_settings_call_toggle";
+    public static final String GLYPH_CALL_STOP_ON_SILENCE = "glyph_settings_call_stop_on_silence_toggle";
     public static final String GLYPH_CALL_REVERSE_ANIMATION_ENABLE = "glyph_settings_call_sub_animations_reverse_toggle";
     public static final String GLYPH_CALL_SUB_PREVIEW = "glyph_settings_call_sub_preview";
     public static final String GLYPH_CALL_SUB_ANIMATIONS = "glyph_settings_call_sub_animations";

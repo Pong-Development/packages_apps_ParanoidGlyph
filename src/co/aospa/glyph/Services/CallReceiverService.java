@@ -111,9 +111,8 @@ public class CallReceiverService extends InCallService {
         mThreadHandler = new Handler(looper);
 
         mAudioManager = getSystemService(AudioManager.class);
-        mAudioManager.addOnModeChangedListener(cmd ->
-                mThreadHandler.post(cmd), mAudioManagerOnModeChangedListener);
-        mAudioManagerOnModeChangedListener.onModeChanged(mAudioManager.getMode());
+        mAudioManager.addOnModeChangedListener(
+                getMainExecutor(), mAudioManagerOnModeChangedListener);
     }
 
     @Override
@@ -133,6 +132,14 @@ public class CallReceiverService extends InCallService {
     public void onCallRemoved(Call call) {
         super.onCallRemoved(call);
         disableCallAnimation();
+    }
+
+    @Override
+    public void onSilenceRinger() {
+        if (DEBUG) Log.d(TAG, "onSilenceRinger");
+        if (SettingsManager.isGlyphCallStopOnSilenceEnabled()) {
+            disableCallAnimation();
+        }
     }
 
     @Override
@@ -188,7 +195,8 @@ public class CallReceiverService extends InCallService {
 
     private final AudioManager.OnModeChangedListener mAudioManagerOnModeChangedListener
             = mode -> {
-                if (mode != AudioManager.MODE_RINGTONE) {
+                if (mode != AudioManager.MODE_RINGTONE
+                        && SettingsManager.isGlyphCallStopOnSilenceEnabled()) {
                     if (DEBUG) Log.d(TAG, "mAudioManagerOnModeChangedListener: " + mode);
                     disableCallAnimation();
                 }
