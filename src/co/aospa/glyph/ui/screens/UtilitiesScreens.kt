@@ -90,16 +90,26 @@ fun UtilitiesScreen() {
                     }
                     val results = AnimationUtils.validateAnimationWithList(csv).toMutableList()
                     val title = if (results.isEmpty()) {
-                        results += "No errors found."
-                        "Results"
+                        results += context.getString(R.string.glyph_utilities_csv_no_errors)
+                        context.getString(R.string.glyph_utilities_csv_results_title)
                     } else {
-                        "${results.size} " + if (results.size > 1) "errors found" else "error found"
+                        context.resources.getQuantityString(
+                            R.plurals.glyph_utilities_csv_errors_found,
+                            results.size,
+                            results.size,
+                        )
                     }
-                    results.add(0, "Reading file: " + ResourceUtils.getFileName(context, uri))
+                    results.add(
+                        0,
+                        context.getString(
+                            R.string.glyph_utilities_csv_reading_file,
+                            ResourceUtils.getFileName(context, uri) ?: "",
+                        ),
+                    )
                     Report(title, results.joinToString("\n"), R.drawable.ic_csv)
                 } catch (e: Exception) {
                     Log.w(TAG, e)
-                    Report("Error reading CSV file!", "", R.drawable.ic_csv)
+                    Report(context.getString(R.string.glyph_utilities_csv_read_error), "", R.drawable.ic_csv)
                 }
             }
             busy = null
@@ -126,7 +136,7 @@ fun UtilitiesScreen() {
             }
             busy = null
             if (meta == null) {
-                report = Report("Error parsing OGG file", "", R.drawable.ic_file_open)
+                report = Report(context.getString(R.string.glyph_utilities_ogg_parse_error), "", R.drawable.ic_file_open)
             } else {
                 AnimationUtils.Holder.oggMeta.setMap(HashMap(meta))
                 navigator.push(Route.OggInfo)
@@ -248,7 +258,7 @@ fun OggInfoScreen() {
                 exported = exported + key
                 InterfaceUtils.showToast(context.getString(R.string.ogg_csv_export_complete_message_start) + " " + target)
             } else {
-                InterfaceUtils.showToast("Unable to save file!")
+                InterfaceUtils.showToast(R.string.glyph_utilities_file_save_error)
             }
         }
     }
@@ -287,25 +297,30 @@ fun OggInfoScreen() {
                     summary = stringResource(
                         when {
                             !compatible -> R.string.glyph_settings_user_animation_incompatible
-                            playing -> R.string.glyph_settings_animations_live_preview_summary_playing
+                            playing -> R.string.glyph_settings_animations_live_preview_summary_stop
                             else -> R.string.glyph_settings_animations_live_preview_summary
                         }
                     ),
                     icon = R.drawable.ic_live,
                     leading = if (playing) ({ BusyIcon() }) else null,
-                    enabled = compatible && !playing,
+                    enabled = compatible,
                     onClick = {
-                        livePreview?.cancel()
-                        val job = scope.launch(start = CoroutineStart.LAZY) {
-                            try {
-                                delay(1000)
-                                runInterruptible(Dispatchers.IO) { AnimationManager.playExternalCsv(csv, fileName) }
-                            } finally {
-                                if (livePreview === coroutineContext[Job]) livePreview = null
+                        if (playing) {
+                            livePreview?.cancel()
+                            livePreview = null
+                        } else {
+                            livePreview?.cancel()
+                            val job = scope.launch(start = CoroutineStart.LAZY) {
+                                try {
+                                    delay(1000)
+                                    runInterruptible(Dispatchers.IO) { AnimationManager.playExternalCsv(csv, fileName) }
+                                } finally {
+                                    if (livePreview === coroutineContext[Job]) livePreview = null
+                                }
                             }
+                            livePreview = job
+                            job.start()
                         }
-                        livePreview = job
-                        job.start()
                     },
                 )
             }

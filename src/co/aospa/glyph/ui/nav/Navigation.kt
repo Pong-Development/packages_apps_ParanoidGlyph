@@ -21,7 +21,6 @@ import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -48,6 +47,10 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import kotlin.coroutines.cancellation.CancellationException
 
@@ -185,16 +188,18 @@ fun GlyphNavHost(
     var gestureEdge by remember { mutableIntStateOf(BackEventCompat.EDGE_LEFT) }
     var settlingKey by remember { mutableStateOf<String?>(null) }
 
+    val motion = MaterialTheme.motionScheme
+    val effects = motion.defaultEffectsSpec<Float>()
+    val fastSpatial = motion.fastSpatialSpec<Float>()
+    val layoutDirection = LocalLayoutDirection.current
+    val rtlSign = if (layoutDirection == LayoutDirection.Rtl) -1f else 1f
+
     val shownProgress by animateFloatAsState(
         targetValue = if (gestureKey != null) gestureProgress else 0f,
-        animationSpec = if (gestureKey != null) snap() else spring(dampingRatio = 0.7f),
+        animationSpec = if (gestureKey != null) snap() else fastSpatial,
         finishedListener = { if (gestureKey == null) settlingKey = null },
         label = "backProgress",
     )
-
-    val motion = MaterialTheme.motionScheme
-    val spatial = motion.defaultSpatialSpec<Float>()
-    val effectsOut = motion.fastEffectsSpec<Float>()
 
     val transition = navigator.transition
     val transitionProgress = remember { Animatable(1f) }
@@ -207,8 +212,7 @@ fun GlyphNavHost(
         }
         transitionProgress.snapTo(0f)
         animatedTransition = transition
-        val spec = if (transition.isPop && transition.predictiveProgress > 0f) effectsOut else spatial
-        transitionProgress.animateTo(1f, animationSpec = spec)
+        transitionProgress.animateTo(1f, animationSpec = effects)
         if (navigator.transition === transition) {
             navigator.transition = null
         }
@@ -263,22 +267,40 @@ fun GlyphNavHost(
 
                 val isPeekUnder = peeking && route.key == navigator.previous?.key
                 val isPeekTop = peeking && route.key == navigator.top.key
+                val isExitingLayer = !peeking && transition != null && route.key == transition.exiting.key
+                val blockInput = isPeekUnder || isExitingLayer
                 val isPredictivePopUnder = !peeking && transition != null && transition.isPop &&
                         transition.predictiveProgress > 0f && route.key == transition.entering.key
                 val scrimAlpha = when {
                     isPeekUnder -> 0.16f * (1f - shownProgress)
                     isPredictivePopUnder && transition != null ->
-                        0.16f * (1f - transition.predictiveProgress) * (1f - t)
+                        0.16f * (1f - transition.predictiveProgress) * (1f - t.coerceIn(0f, 1f))
                     else -> 0f
                 }
 
                 Box(
                     Modifier
                         .fillMaxSize()
+                        .then(
+                            if (blockInput) {
+                                Modifier.pointerInput(route.key) {
+                                    awaitPointerEventScope {
+                                        while (true) {
+                                            awaitPointerEvent(PointerEventPass.Initial)
+                                                .changes
+                                                .forEach { it.consume() }
+                                        }
+                                    }
+                                }
+                            } else {
+                                Modifier
+                            }
+                        )
                         .graphicsLayer {
+                            val clampedT = t.coerceIn(0f, 1f)
                             when {
                                 isPeekUnder -> {
-                                    val s = 0.96f + 0.04f * shownProgress
+                                    val s = 0.94f + 0.06f * shownProgress
                                     scaleX = s
                                     scaleY = s
                                 }
@@ -288,7 +310,7 @@ fun GlyphNavHost(
                                     val s = 1f - 0.1f * shownProgress
                                     scaleX = s
                                     scaleY = s
-                                    translationX = direction * shownProgress * 24.dp.toPx()
+                                    translationX = direction * shownProgress * 32.dp.toPx()
                                     shape = RoundedCornerShape((28 * shownProgress).dp)
                                     clip = true
                                 }
@@ -296,40 +318,40 @@ fun GlyphNavHost(
                                 transition != null && transition.isPop && transition.predictiveProgress > 0f -> {
                                     val p0 = transition.predictiveProgress
                                     if (route.key == transition.entering.key) {
-                                        val s = (0.96f + 0.04f * p0) + (0.04f * (1f - p0)) * t
+                                        val s = (0.94f + 0.06f * p0) + (0.06f * (1f - p0)) * clampedT
                                         scaleX = s
                                         scaleY = s
                                     } else {
                                         val direction = if (transition.predictiveEdge == BackEventCompat.EDGE_LEFT) 1f else -1f
-                                        val s = 1f - 0.1f * p0
+                                        val s = (1f - 0.1f * p0) - 0.06f * clampedT
                                         scaleX = s
                                         scaleY = s
-                                        translationX = direction * p0 * 24.dp.toPx()
-                                        shape = RoundedCornerShape((28 * p0).dp)
+                                        translationX = direction * (p0 * 32.dp.toPx() + clampedT * size.width * 0.25f)
+                                        shape = RoundedCornerShape((28 * p0 + 12 * clampedT).dp)
                                         clip = true
-                                        alpha = (1f - t).coerceIn(0f, 1f)
+                                        alpha = (1f - clampedT * 1.25f).coerceIn(0f, 1f)
                                     }
                                 }
 
                                 transition != null && transition.isPop -> {
                                     if (route.key == transition.entering.key) {
-                                        translationX = -(1f - t) * size.width / 6f
-                                        alpha = (t * 1.5f).coerceIn(0f, 1f)
+                                        translationX = -rtlSign * (1f - clampedT) * size.width / 6f
+                                        alpha = (clampedT * 1.5f).coerceIn(0f, 1f)
                                     } else {
-                                        val s = 1f - 0.08f * t
+                                        val s = 1f - 0.08f * clampedT
                                         scaleX = s
                                         scaleY = s
-                                        alpha = (1f - t * 1.4f).coerceIn(0f, 1f)
+                                        alpha = (1f - clampedT * 1.4f).coerceIn(0f, 1f)
                                     }
                                 }
 
                                 transition != null -> {
                                     if (route.key == transition.entering.key) {
-                                        translationX = (1f - t) * size.width / 3f
-                                        alpha = (t * 1.6f).coerceIn(0f, 1f)
+                                        translationX = rtlSign * (1f - clampedT) * size.width / 3f
+                                        alpha = (clampedT * 1.6f).coerceIn(0f, 1f)
                                     } else {
-                                        translationX = -t * size.width / 8f
-                                        alpha = (1f - t * 1.2f).coerceIn(0f, 1f)
+                                        translationX = -rtlSign * clampedT * size.width / 8f
+                                        alpha = (1f - clampedT * 1.2f).coerceIn(0f, 1f)
                                     }
                                 }
                             }

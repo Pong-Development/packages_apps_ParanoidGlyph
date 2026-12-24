@@ -26,15 +26,18 @@ import android.graphics.drawable.Drawable
 import android.provider.ContactsContract
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -43,6 +46,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -204,9 +208,10 @@ private class AnimConfig(route: Route.Animation) {
             val count = Data.ApplicationData.getApplication(ctx, app)?.channels()
                 ?.count { SettingsManager.Notification.channelNotifsConfigExists(app, it.id) } ?: 0
             if (count == 0) return null
-            return "$count " + ctx.getString(
-                if (count == 1) R.string.glyph_settings_notif_app_channel_count_summary
-                else R.string.glyph_settings_notif_app_channel_count_summary_plural
+            return ctx.resources.getQuantityString(
+                R.plurals.glyph_settings_notif_app_channel_count,
+                count,
+                count,
             )
         }
         val hasConfig =
@@ -253,6 +258,13 @@ private fun defaultDialer(ctx: Context): String =
     ctx.packageManager.resolveActivity(Intent(Intent.ACTION_DIAL), PackageManager.MATCH_DEFAULT_ONLY)
         ?.activityInfo?.packageName ?: ""
 
+private data class HeaderMeta(
+    val ready: Boolean = false,
+    val appLabel: String? = null,
+    val channelName: String? = null,
+    val contactName: String? = null,
+)
+
 @Composable
 fun AnimationScreen(route: Route.Animation) {
     val context = LocalContext.current
@@ -261,7 +273,7 @@ fun AnimationScreen(route: Route.Animation) {
 
     if (!cfg.valid) {
         LaunchedEffect(Unit) {
-            InterfaceUtils.showToast("Fragment parameters are invalid!")
+            InterfaceUtils.showToast(R.string.glyph_settings_invalid_parameters)
             navigator.pop()
         }
         return
@@ -277,28 +289,40 @@ fun AnimationScreen(route: Route.Animation) {
     )
     val scope = rememberCoroutineScope()
 
-    val appLabel = remember(cfg) {
-        if (cfg.isApp) Data.ApplicationData.getApplication(context, cfg.pkg)?.label() ?: cfg.pkg else null
+    val headerMeta by produceState(
+        initialValue = HeaderMeta(ready = !cfg.isApp && !cfg.isContact),
+        key1 = cfg,
+    ) {
+        if (!cfg.isApp && !cfg.isContact) return@produceState
+        value = withContext(Dispatchers.IO) {
+            HeaderMeta(
+                ready = true,
+                appLabel = if (cfg.isApp) Data.ApplicationData.getApplication(context, cfg.pkg)?.label() ?: cfg.pkg else null,
+                channelName = if (cfg.isChannel) Data.ApplicationData.Notification.getChannelName(context, cfg.pkg, cfg.channel) ?: "" else null,
+                contactName = if (cfg.isContact) ResourceUtils.getContactName(context, cfg.contact) else null,
+            )
+        }
     }
-    val channelName = remember(cfg) {
-        if (cfg.isChannel) Data.ApplicationData.Notification.getChannelName(context, cfg.pkg, cfg.channel) ?: "" else null
-    }
-    val contactName = remember(cfg) {
-        if (cfg.isContact) ResourceUtils.getContactName(context, cfg.contact) else null
-    }
+    val appLabel = headerMeta.appLabel
+    val channelName = headerMeta.channelName
+    val contactName = headerMeta.contactName
     val choices by produceState<List<Choice>>(initialValue = emptyList(), key1 = cfg) {
         value = withContext(Dispatchers.IO) { animationChoices(context, cfg) }
     }
 
-    LaunchedEffect(cfg, choices) {
-        if (cfg.isContact && contactName == null) {
-            context.getSharedPreferences(Constants.GLYPH_CALL_CONTACT_PREF_PREFIX + cfg.contact, Context.MODE_PRIVATE)
-                .edit().clear().apply()
-            InterfaceUtils.showToast("Contact does not exist!")
-        }
-        if (cfg.isChannel && channelName.isNullOrEmpty()) {
-            navigator.pop()
-            return@LaunchedEffect
+    LaunchedEffect(cfg, headerMeta, choices) {
+        if (headerMeta.ready) {
+            if (cfg.isContact && contactName == null) {
+                context.getSharedPreferences(Constants.GLYPH_CALL_CONTACT_PREF_PREFIX + cfg.contact, Context.MODE_PRIVATE)
+                    .edit().clear().apply()
+                InterfaceUtils.showToast(R.string.glyph_settings_contact_missing)
+                navigator.pop()
+                return@LaunchedEffect
+            }
+            if (cfg.isChannel && channelName.isNullOrEmpty()) {
+                navigator.pop()
+                return@LaunchedEffect
+            }
         }
         if (choices.isEmpty()) return@LaunchedEffect
         val editor = prefs.edit()
@@ -357,16 +381,22 @@ fun AnimationScreen(route: Route.Animation) {
     }
     DisposableEffect(Unit) { onDispose { stopLivePreview() } }
 
-    var appRows by remember(cfg) { mutableStateOf<List<AppRow>?>(null) }
-    LaunchedEffect(cfg, ticker.value) {
-        if (!cfg.hasAppList) return@LaunchedEffect
+    val cachedApps by produceState<Map<String, Data.ApplicationData>?>(initialValue = null, key1 = cfg) {
+        if (!cfg.hasAppList) return@produceState
         val appContext = context.applicationContext
-        appRows = withContext(Dispatchers.IO) {
-            val apps = if (cfg.isCall) {
+        value = withContext(Dispatchers.IO) {
+            if (cfg.isCall) {
                 Data.ApplicationData.getCallApps(appContext).toMutableMap().apply { remove(defaultDialer(context)) }
             } else {
                 Data.ApplicationData.getNotificationApps(appContext)
             }
+        }
+    }
+
+    var appRows by remember(cfg) { mutableStateOf<List<AppRow>?>(null) }
+    LaunchedEffect(cfg, cachedApps, ticker.value) {
+        val apps = cachedApps ?: return@LaunchedEffect
+        appRows = withContext(Dispatchers.IO) {
             apps.map { (pkg, data) ->
                 val on = cfg.appEnabled(pkg)
                 AppRow(pkg, data.label() ?: pkg, data.icon(), on, if (on) cfg.appSummary(context, pkg) else null)
@@ -404,7 +434,7 @@ fun AnimationScreen(route: Route.Animation) {
         else -> stringResource(R.string.glyph_settings_notifs_toggle_title)
     }
     val subtitle = when {
-        cfg.isChannel -> "$appLabel · $channelName"
+        cfg.isChannel -> if (appLabel != null && !channelName.isNullOrEmpty()) "$appLabel · $channelName" else null
         cfg.isApp -> appLabel
         cfg.isContact -> contactName
         else -> null
@@ -495,27 +525,30 @@ fun AnimationScreen(route: Route.Animation) {
                     shape = shape,
                     title = stringResource(R.string.glyph_settings_animations_live_preview_title),
                     summary = stringResource(
-                        if (playing) R.string.glyph_settings_animations_live_preview_summary_playing
+                        if (playing) R.string.glyph_settings_animations_live_preview_summary_stop
                         else R.string.glyph_settings_animations_live_preview_summary
                     ),
                     icon = R.drawable.ic_live,
-                    enabled = !playing,
                     leading = if (playing) ({ BusyIcon() }) else null,
                     onClick = {
-                        val reverse = snap.reverse && !alternate
-                        stopLivePreview()
-                        val job = scope.launch(start = CoroutineStart.LAZY) {
-                            try {
-                                delay(1000)
-                                runInterruptible(Dispatchers.IO) {
-                                    AnimationManager.playCsv(context, cfg.animation(), false, reverse, alternate)
+                        if (playing) {
+                            stopLivePreview()
+                        } else {
+                            val reverse = snap.reverse && !alternate
+                            stopLivePreview()
+                            val job = scope.launch(start = CoroutineStart.LAZY) {
+                                try {
+                                    delay(1000)
+                                    runInterruptible(Dispatchers.IO) {
+                                        AnimationManager.playCsv(context, cfg.animation(), false, reverse, alternate)
+                                    }
+                                } finally {
+                                    if (livePreview === coroutineContext[Job]) livePreview = null
                                 }
-                            } finally {
-                                if (livePreview === coroutineContext[Job]) livePreview = null
                             }
+                            livePreview = job
+                            job.start()
                         }
-                        livePreview = job
-                        job.start()
                     },
                 )
             }
@@ -617,7 +650,10 @@ fun AnimationScreen(route: Route.Animation) {
                             trailingIcon = if (appQuery.isNotEmpty()) {
                                 {
                                     IconButton(onClick = { appQuery = "" }) {
-                                        Icon(Icons.Filled.Clear, contentDescription = null)
+                                        Icon(
+                                            Icons.Filled.Clear,
+                                            contentDescription = stringResource(R.string.glyph_settings_clear_search),
+                                        )
                                     }
                                 }
                             } else null,
@@ -630,7 +666,35 @@ fun AnimationScreen(route: Route.Animation) {
                         )
                     }
                 }
-                if (rows.isNotEmpty()) {
+                if (rows.isEmpty() && appQuery.isNotBlank()) {
+                    item(key = "apps_empty", contentType = "empty") {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 24.dp, vertical = 32.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Search,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(32.dp),
+                            )
+                            Text(
+                                text = stringResource(R.string.glyph_settings_app_list_no_results),
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            TextButton(
+                                onClick = { appQuery = "" },
+                                shapes = ButtonDefaults.shapes(),
+                            ) {
+                                Text(stringResource(R.string.glyph_settings_clear_search))
+                            }
+                        }
+                    }
+                } else if (rows.isNotEmpty()) {
                     prefGroup(
                         "apps",
                         if (cfg.isCall) R.string.glyph_settings_call_sub_title else R.string.glyph_settings_notifs_sub_title,
@@ -720,8 +784,8 @@ fun AnimationScreen(route: Route.Animation) {
             else -> contactName
         } ?: ""
         ConfirmDialog(
-            title = stringResource(R.string.glyph_settings_delete_title) + "?",
-            text = stringResource(R.string.glyph_settings_delete_confirm_message_start) + " " + target + "?",
+            title = stringResource(R.string.glyph_settings_delete_confirm_title),
+            text = stringResource(R.string.glyph_settings_delete_confirm_message, target),
             confirmText = stringResource(android.R.string.ok),
             icon = R.drawable.ic_delete_forever,
             destructive = true,

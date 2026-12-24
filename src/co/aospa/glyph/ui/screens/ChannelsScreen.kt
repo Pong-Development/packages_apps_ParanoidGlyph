@@ -21,9 +21,7 @@ package co.aospa.glyph.ui.screens
 import android.app.NotificationChannel
 import android.content.Context
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -44,6 +42,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -52,7 +51,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.unit.dp
 import co.aospa.glyph.Constants.Constants
 import co.aospa.glyph.Data
@@ -68,11 +70,13 @@ import co.aospa.glyph.ui.components.prefGroup
 import co.aospa.glyph.ui.nav.LocalNavigator
 import co.aospa.glyph.ui.nav.Route
 import co.aospa.glyph.ui.state.rememberTicker
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 private data class ChannelSection(val id: String, val title: String, val channels: List<NotificationChannel>)
 
-private fun buildSections(ctx: Context, pkg: String): List<ChannelSection> {
-    val app = Data.ApplicationData.getApplication(ctx, pkg) ?: return emptyList()
+private fun buildSections(ctx: Context, app: Data.ApplicationData?): List<ChannelSection> {
+    if (app == null) return emptyList()
     val groups = app.channelGroups().sortedBy { it.name.toString() }
     val known = groups.map { it.id }.toSet()
     val byGroup = app.channels().groupBy { ch -> ch.group?.takeIf { it in known } }
@@ -83,7 +87,13 @@ private fun buildSections(ctx: Context, pkg: String): List<ChannelSection> {
             }
         }
         byGroup[null]?.takeIf { it.isNotEmpty() }?.let {
-            add(ChannelSection("group_other", "Other", it.sortedBy { c -> c.name.toString() }))
+            add(
+                ChannelSection(
+                    "group_other",
+                    ctx.getString(R.string.glyph_settings_channel_group_other),
+                    it.sortedBy { c -> c.name.toString() },
+                )
+            )
         }
     }
 }
@@ -107,7 +117,7 @@ fun ChannelsScreen(route: Route.Channels) {
 
     if (pkg.isEmpty()) {
         LaunchedEffect(Unit) {
-            InterfaceUtils.showToast("Fragment missing package argument!")
+            InterfaceUtils.showToast(R.string.glyph_settings_invalid_parameters)
             navigator.pop()
         }
         return
@@ -115,8 +125,10 @@ fun ChannelsScreen(route: Route.Channels) {
 
     val prefName = SettingsManager.buildAppNotifsPrefName(pkg)
     val ticker = rememberTicker(prefFiles = listOf(prefName))
-    val app = remember(pkg) { Data.ApplicationData.getApplication(context, pkg) }
-    val sections = remember(pkg, ticker.value) { buildSections(context, pkg) }
+    val app by produceState<Data.ApplicationData?>(initialValue = null, key1 = pkg) {
+        value = withContext(Dispatchers.IO) { Data.ApplicationData.getApplication(context, pkg) }
+    }
+    val sections = remember(app, ticker.value) { buildSections(context, app) }
     var expanded by rememberSaveable { mutableStateOf(setOf<String>()) }
 
     val appEnabled = remember(ticker.value) { SettingsManager.isGlyphNotifsEnabled(pkg) }
@@ -180,13 +192,22 @@ fun ChannelsScreen(route: Route.Channels) {
                     item("header") { shape ->
                         val arrow by animateFloatAsState(
                             targetValue = if (open) 180f else 0f,
-                            animationSpec = spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessMediumLow),
+                            animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
                             label = "arrow",
+                        )
+                        val countDesc = pluralStringResource(
+                            R.plurals.glyph_settings_channel_count,
+                            section.channels.size,
+                            section.channels.size,
                         )
                         ClickPref(
                             shape = shape,
                             title = section.title,
                             icon = R.drawable.ic_notification_settings,
+                            stateDescription = stringResource(
+                                if (open) R.string.glyph_settings_expanded
+                                else R.string.glyph_settings_collapsed
+                            ),
                             onClick = {
                                 expanded = if (open) expanded - section.id else expanded + section.id
                             },
@@ -199,6 +220,7 @@ fun ChannelsScreen(route: Route.Channels) {
                                         shape = CircleShape,
                                         color = MaterialTheme.colorScheme.secondaryContainer,
                                         contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        modifier = Modifier.clearAndSetSemantics { contentDescription = countDesc },
                                     ) {
                                         Text(
                                             text = "${section.channels.size}",

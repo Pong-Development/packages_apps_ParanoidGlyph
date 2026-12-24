@@ -21,9 +21,7 @@ import android.view.LayoutInflater
 import android.view.View
 import android.widget.FrameLayout
 import android.widget.ImageView
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -51,6 +49,9 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
@@ -169,7 +170,7 @@ fun GlyphDevicePreview(
 
     val halo by animateFloatAsState(
         targetValue = intensity,
-        animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow),
+        animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
         label = "halo",
     )
     val rest by animateFloatAsState(
@@ -253,10 +254,16 @@ fun GlyphDevicePreview(
         }
     }
 
+    val previewDesc = stringResource(R.string.glyph_settings_preview_description)
+    val replayLabel = stringResource(R.string.glyph_settings_preview_replay)
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .clickable(enabled = play && visible && frames.isNotEmpty()) { playOnce() }
+            .clickable(
+                enabled = play && visible && frames.isNotEmpty(),
+                onClickLabel = replayLabel,
+            ) { playOnce() }
+            .semantics { contentDescription = previewDesc }
             .drawBehind {
                 if (!showHalo) return@drawBehind
                 val glowAlpha = (0.18f * rest + 0.55f * halo).coerceIn(0f, 1f)

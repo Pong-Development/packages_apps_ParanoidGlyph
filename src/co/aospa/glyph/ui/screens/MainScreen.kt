@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -255,7 +256,13 @@ fun MainScreen() {
 
     val on = s.glyphEnabled
     val levels = remember { Constants.getBrightnessLevels() }
-    var sliderValue by remember(s.brightness) { mutableFloatStateOf(s.brightness.toFloat()) }
+    var sliderValue by remember { mutableFloatStateOf(s.brightness.toFloat()) }
+    var draggingBrightness by remember { mutableStateOf(false) }
+    LaunchedEffect(s.brightness, draggingBrightness) {
+        if (!draggingBrightness) {
+            sliderValue = s.brightness.toFloat()
+        }
+    }
     val listState = rememberLazyListState()
     val previewVisible = rememberPreviewVisible(listState, "preview")
     val previewPlayable by produceState(initialValue = true, key1 = s.heroAnimation) {
@@ -327,6 +334,7 @@ fun MainScreen() {
                     enabled = on && !s.autoBrightness,
                     valueLabel = "$currentStep / ${levels.size}",
                     onValueChange = { v ->
+                        draggingBrightness = true
                         val step = v.roundToInt().coerceIn(1, levels.size)
                         val prevStep = sliderValue.roundToInt().coerceIn(1, levels.size)
                         sliderValue = v
@@ -350,6 +358,7 @@ fun MainScreen() {
                         }
                     },
                     onValueChangeFinished = {
+                        draggingBrightness = false
                         sliderValue = sliderValue.roundToInt().coerceIn(1, levels.size).toFloat()
                         checkServicesSoon()
                     },
@@ -744,13 +753,17 @@ internal fun Map<String, Data.ApplicationData>.toChoices(): List<AppChoice> =
 private fun whitelistSummary(selected: Set<String>, fallback: String): String {
     val context = LocalContext.current
     if (selected.isEmpty()) return fallback
-    val labels = remember(selected) {
-        selected.map { pkg ->
-            runCatching { context.packageManager.getApplicationInfo(pkg, 0).loadLabel(context.packageManager).toString() }
-                .getOrDefault(pkg)
-        }.sorted()
+    val summary by produceState(initialValue = "", key1 = selected) {
+        value = withContext(Dispatchers.IO) {
+            selected.map { pkg ->
+                runCatching {
+                    context.packageManager.getApplicationInfo(pkg, 0)
+                        .loadLabel(context.packageManager).toString()
+                }.getOrDefault(pkg)
+            }.sorted().joinToString(", ")
+        }
     }
-    return labels.joinToString(", ")
+    return summary
 }
 
 @Composable
@@ -776,7 +789,8 @@ private fun RedLedModePref(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 12.dp),
+                    .padding(top = 12.dp)
+                    .selectableGroup(),
                 horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
             ) {
                 values.forEachIndexed { index, value ->

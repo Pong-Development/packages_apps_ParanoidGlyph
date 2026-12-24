@@ -20,8 +20,6 @@ package co.aospa.glyph.ui.screens
 
 import android.content.Context
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -31,6 +29,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -39,8 +38,8 @@ import androidx.compose.material.icons.filled.Done
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LargeFloatingActionButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -51,6 +50,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -72,6 +72,7 @@ import co.aospa.glyph.R
 import co.aospa.glyph.ui.components.AppMultiChoiceSheet
 import co.aospa.glyph.ui.components.ClickPref
 import co.aospa.glyph.ui.components.ConfirmDialog
+import co.aospa.glyph.ui.components.FooterHint
 import co.aospa.glyph.ui.components.GlyphEmblem
 import co.aospa.glyph.ui.components.GlyphScaffold
 import co.aospa.glyph.ui.components.PrefCard
@@ -81,28 +82,24 @@ import co.aospa.glyph.ui.nav.LocalNavigator
 import co.aospa.glyph.ui.nav.Route
 import co.aospa.glyph.ui.state.rememberTicker
 import co.aospa.glyph.ui.theme.GlyphShape
-import co.aospa.glyph.ui.theme.rememberGlyphShape
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private fun ruleSummary(ctx: Context, rule: Data.EssentialRule): String {
-    val any = ctx.getString(R.string.glyph_settings_essential_rule_editor_any_summary)
     val apps = rule.packages().size
     val words = rule.keywords().size
-    return buildString {
-        append(if (apps > 0) apps.toString() else any).append(' ')
-        append(ctx.getString(
-            if (apps == 1) R.string.glyph_settings_essential_rule_application_summary
-            else R.string.glyph_settings_essential_rule_application_summary_plural
-        ))
-        append(", ")
-        append(if (words > 0) words.toString() else any).append(' ')
-        append(ctx.getString(
-            if (words == 1) R.string.glyph_settings_essential_rule_keyword_summary
-            else R.string.glyph_settings_essential_rule_keyword_summary_plural
-        ))
+    val appsText = if (apps > 0) {
+        ctx.resources.getQuantityString(R.plurals.glyph_settings_essential_rule_app_count, apps, apps)
+    } else {
+        ctx.getString(R.string.glyph_settings_essential_rule_any_apps)
     }
+    val wordsText = if (words > 0) {
+        ctx.resources.getQuantityString(R.plurals.glyph_settings_essential_rule_keyword_count, words, words)
+    } else {
+        ctx.getString(R.string.glyph_settings_essential_rule_any_keywords)
+    }
+    return ctx.getString(R.string.glyph_settings_essential_rule_summary, appsText, wordsText)
 }
 
 @Composable
@@ -121,18 +118,20 @@ fun EssentialRulesScreen() {
     GlyphScaffold(
         title = stringResource(R.string.glyph_settings_notifs_sub_essential_title),
         floatingActionButton = {
-            LargeFloatingActionButton(
+            ExtendedFloatingActionButton(
                 onClick = { navigator.push(Route.RuleEditor()) },
-                shape = rememberGlyphShape(),
+                icon = {
+                    Icon(
+                        imageVector = Icons.Filled.Add,
+                        contentDescription = null,
+                    )
+                },
+                text = {
+                    Text(stringResource(R.string.glyph_settings_essential_rule_editor_new_rule_title))
+                },
                 containerColor = MaterialTheme.colorScheme.primaryContainer,
                 contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Add,
-                    contentDescription = stringResource(R.string.glyph_settings_essential_rule_editor_new_rule_title),
-                    modifier = Modifier.size(36.dp),
-                )
-            }
+            )
         },
     ) {
         if (rules.isEmpty()) {
@@ -158,7 +157,7 @@ fun EssentialRulesScreen() {
                     }
                 }
             }
-            item(key = "fab_space") { Spacer(Modifier.height(112.dp)) }
+            item(key = "fab_space") { Spacer(Modifier.height(88.dp)) }
         }
     }
 }
@@ -166,8 +165,9 @@ fun EssentialRulesScreen() {
 @Composable
 private fun EmptyState(title: String, summary: String, modifier: Modifier = Modifier) {
     val twist = remember { Animatable(-2 * GlyphShape.LOBE_DEGREES) }
+    val slowSpatial = MaterialTheme.motionScheme.slowSpatialSpec<Float>()
     LaunchedEffect(Unit) {
-        twist.animateTo(0f, spring(dampingRatio = 0.35f, stiffness = Spring.StiffnessVeryLow))
+        twist.animateTo(0f, slowSpatial)
     }
     Column(
         modifier
@@ -228,9 +228,14 @@ fun RuleEditorScreen(route: Route.RuleEditor) {
 
     val canSave = !saving && name.isNotBlank() && (packages.isNotEmpty() || parseKeywords(keywords).isNotEmpty())
     val any = stringResource(R.string.glyph_settings_essential_rule_editor_any_summary)
-    val appSummary = remember(packages) {
-        if (packages.isEmpty()) any
-        else packages.joinToString(", ") { Data.ApplicationData.getApplication(context, it)?.label() ?: it }
+    val appSummary by produceState(initialValue = if (packages.isEmpty()) any else "", key1 = packages) {
+        value = if (packages.isEmpty()) {
+            any
+        } else {
+            withContext(Dispatchers.IO) {
+                packages.joinToString(", ") { Data.ApplicationData.getApplication(context, it)?.label() ?: it }
+            }
+        }
     }
 
     val keyboard = LocalSoftwareKeyboardController.current
@@ -281,7 +286,13 @@ fun RuleEditorScreen(route: Route.RuleEditor) {
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(
                                 capitalization = KeyboardCapitalization.Sentences,
-                                imeAction = ImeAction.Next,
+                                imeAction = ImeAction.Done,
+                            ),
+                            keyboardActions = KeyboardActions(
+                                onDone = {
+                                    focus.clearFocus()
+                                    keyboard?.hide()
+                                },
                             ),
                             shape = MaterialTheme.shapes.large,
                             modifier = Modifier.weight(1f),
@@ -312,11 +323,23 @@ fun RuleEditorScreen(route: Route.RuleEditor) {
                                 Text(stringResource(R.string.glyph_settings_essential_rule_editor_keywords_dialog_message))
                             },
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                            keyboardActions = KeyboardActions(
+                                onDone = {
+                                    focus.clearFocus()
+                                    keyboard?.hide()
+                                },
+                            ),
                             shape = MaterialTheme.shapes.large,
                             modifier = Modifier.weight(1f),
                         )
                     }
                 }
+            }
+        }
+
+        if (!canSave && !saving) {
+            item(key = "validation_hint") {
+                FooterHint(stringResource(R.string.glyph_settings_essential_rule_editor_validation_hint))
             }
         }
 
@@ -330,6 +353,7 @@ fun RuleEditorScreen(route: Route.RuleEditor) {
                 if (existing) {
                     OutlinedButton(
                         onClick = { showDelete = true },
+                        enabled = !saving,
                         shapes = ButtonDefaults.shapes(),
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
                     ) {
@@ -363,7 +387,7 @@ fun RuleEditorScreen(route: Route.RuleEditor) {
 
     if (showDelete) {
         ConfirmDialog(
-            title = stringResource(R.string.glyph_settings_essential_rule_editor_delete_rule_title) + "?",
+            title = stringResource(R.string.glyph_settings_essential_rule_editor_delete_confirm_title),
             text = stringResource(R.string.glyph_settings_essential_rule_editor_delete_dialog_message),
             confirmText = stringResource(android.R.string.ok),
             icon = R.drawable.ic_delete_forever,

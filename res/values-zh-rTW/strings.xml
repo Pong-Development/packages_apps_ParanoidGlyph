@@ -171,7 +171,7 @@
     <string name="glyph_settings_schedule_active">排程已啟動 — Glyph 已停用（手電筒仍可運作）</string>
     <string name="glyph_settings_schedule_inactive">排程未啟動 — Glyph 已啟用</string>
     <string name="glyph_settings_schedule_disabled">排程已停用</string>
-    <string name="glyph_settings_schedule_not_active_today">⏸ 今天不啟動</string>
+    <string name="glyph_settings_schedule_not_active_today">今天不啟動</string>
     <string name="glyph_accessibility_quick_settings_disabled">已停用</string>
     <string name="glyph_settings_active_days_title">生效日</string>
     <string name="glyph_settings_active_days_summary">每天</string>
