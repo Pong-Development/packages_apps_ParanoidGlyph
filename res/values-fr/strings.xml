@@ -89,7 +89,7 @@
     <string name="glyph_settings_schedule_active">Planificateur actif — Glyph désactivé (Torch still works)</string>
     <string name="glyph_settings_schedule_inactive">Planificateur inactif — Glyph activé</string>
     <string name="glyph_settings_schedule_disabled">Planificateur désactivé</string>
-    <string name="glyph_settings_schedule_not_active_today">⏸ Pas actif aujourd\'hui</string>
+    <string name="glyph_settings_schedule_not_active_today">Pas actif aujourd\'hui</string>
     <string name="glyph_accessibility_quick_settings_disabled">Désactiver</string>
     <string name="glyph_settings_active_days_title">Jours actifs</string>
     <string name="glyph_settings_active_days_summary">Tous les jours</string>

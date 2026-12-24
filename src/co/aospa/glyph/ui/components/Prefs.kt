@@ -19,6 +19,8 @@
 package co.aospa.glyph.ui.components
 
 import android.graphics.drawable.Drawable
+import android.util.LruCache
+import android.view.HapticFeedbackConstants
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.compose.animation.animateColorAsState
@@ -60,6 +62,7 @@ import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -71,9 +74,13 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -85,6 +92,7 @@ import kotlinx.coroutines.withContext
 private val GroupOuterRadius = 24.dp
 private val GroupInnerRadius = 4.dp
 private val ItemMinHeight = 68.dp
+private val AppIconBitmapCache = LruCache<Drawable, ImageBitmap>(64)
 
 @Composable
 fun PrefIcon(
@@ -158,15 +166,19 @@ fun AppIcon(
     size: Dp = 36.dp,
     enabled: Boolean = true,
 ) {
-    val bitmap by produceState<ImageBitmap?>(initialValue = null, key1 = drawable) {
-        value = if (drawable == null) {
-            null
-        } else {
-            withContext(Dispatchers.Default) {
-                runCatching { drawable.toBitmap(128, 128).asImageBitmap() }.getOrNull()
-            }
+    val cached = remember(drawable) { drawable?.let { AppIconBitmapCache.get(it) } }
+    val decoded by produceState<ImageBitmap?>(initialValue = null, key1 = drawable) {
+        value = null
+        if (drawable == null || cached != null) return@produceState
+        val image = withContext(Dispatchers.Default) {
+            runCatching { drawable.toBitmap(128, 128).asImageBitmap() }.getOrNull()
         }
+        if (image != null) {
+            AppIconBitmapCache.put(drawable, image)
+        }
+        value = image
     }
+    val bitmap = cached ?: decoded
     Box(
         modifier = modifier
             .size(size)
@@ -287,11 +299,21 @@ private fun PrefTitleBlock(
 fun GlyphSwitch(
     checked: Boolean,
     onCheckedChange: ((Boolean) -> Unit)?,
+    modifier: Modifier = Modifier,
     enabled: Boolean = true,
 ) {
+    val view = LocalView.current
     Switch(
         checked = checked,
-        onCheckedChange = onCheckedChange,
+        onCheckedChange = onCheckedChange?.let { callback ->
+            { next ->
+                view.performHapticFeedback(
+                    if (next) HapticFeedbackConstants.TOGGLE_ON else HapticFeedbackConstants.TOGGLE_OFF
+                )
+                callback(next)
+            }
+        },
+        modifier = modifier,
         enabled = enabled,
         thumbContent = {
             Icon(
@@ -328,6 +350,7 @@ fun SwitchPref(
     @DrawableRes icon: Int? = null,
     enabled: Boolean = true,
 ) {
+    val view = LocalView.current
     PrefCard(shape) {
         Row(
             modifier = Modifier
@@ -337,7 +360,12 @@ fun SwitchPref(
                     value = checked,
                     enabled = enabled,
                     role = Role.Switch,
-                    onValueChange = onCheckedChange,
+                    onValueChange = { next ->
+                        view.performHapticFeedback(
+                            if (next) HapticFeedbackConstants.TOGGLE_ON else HapticFeedbackConstants.TOGGLE_OFF
+                        )
+                        onCheckedChange(next)
+                    },
                 )
                 .padding(horizontal = 16.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -368,6 +396,7 @@ fun ClickPref(
     enabled: Boolean = true,
     showChevron: Boolean = false,
     destructive: Boolean = false,
+    stateDescription: String? = null,
     leading: (@Composable () -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
 ) {
@@ -379,6 +408,13 @@ fun ClickPref(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = ItemMinHeight)
+                .then(
+                    if (stateDescription != null) {
+                        Modifier.semantics { this.stateDescription = stateDescription }
+                    } else {
+                        Modifier
+                    }
+                )
                 .clickable(enabled = enabled, onClick = onClick)
                 .padding(horizontal = 16.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -474,6 +510,7 @@ fun PrimarySwitchPref(
                 GlyphSwitch(
                     checked = checked,
                     onCheckedChange = onCheckedChange,
+                    modifier = Modifier.semantics { contentDescription = title },
                     enabled = enabled && switchEnabled,
                 )
             }
@@ -573,7 +610,13 @@ fun SliderPref(
                 onValueChangeFinished = onValueChangeFinished,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 4.dp),
+                    .padding(top = 4.dp)
+                    .semantics {
+                        contentDescription = title
+                        if (valueLabel != null) {
+                            stateDescription = valueLabel
+                        }
+                    },
             )
         }
     }
@@ -618,6 +661,7 @@ fun MainSwitchBar(
     enabled: Boolean = true,
 ) {
     val colors = MaterialTheme.colorScheme
+    val view = LocalView.current
     val corner by animateDpAsState(
         targetValue = if (checked) 28.dp else 36.dp,
         animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
@@ -633,21 +677,32 @@ fun MainSwitchBar(
         animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
         label = "barFg",
     )
+    val contentAlpha = if (enabled) 1f else 0.38f
     Surface(
-        checked = checked,
-        onCheckedChange = onCheckedChange,
-        enabled = enabled,
         shape = RoundedCornerShape(corner),
         color = bg,
-        contentColor = fg,
+        contentColor = fg.copy(alpha = contentAlpha),
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp),
     ) {
         Row(
-            modifier = Modifier.padding(
-                PaddingValues(start = 24.dp, end = 20.dp, top = 18.dp, bottom = 18.dp)
-            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .toggleable(
+                    value = checked,
+                    enabled = enabled,
+                    role = Role.Switch,
+                    onValueChange = { next ->
+                        view.performHapticFeedback(
+                            if (next) HapticFeedbackConstants.TOGGLE_ON else HapticFeedbackConstants.TOGGLE_OFF
+                        )
+                        onCheckedChange(next)
+                    },
+                )
+                .padding(
+                    PaddingValues(start = 24.dp, end = 20.dp, top = 18.dp, bottom = 18.dp)
+                ),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(
@@ -658,13 +713,13 @@ fun MainSwitchBar(
             ) {
                 Text(
                     text = title,
-                    style = MaterialTheme.typography.titleLarge,
+                    style = MaterialTheme.typography.titleLargeEmphasized,
                 )
                 if (!summary.isNullOrEmpty()) {
                     Text(
                         text = summary,
                         style = MaterialTheme.typography.bodyMedium,
-                        color = fg.copy(alpha = 0.82f),
+                        color = fg.copy(alpha = 0.82f * contentAlpha),
                     )
                 }
             }

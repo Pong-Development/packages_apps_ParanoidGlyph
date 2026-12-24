@@ -47,9 +47,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -65,7 +66,20 @@ import co.aospa.glyph.ui.components.PrefCard
 import co.aospa.glyph.ui.components.PrefIcon
 import co.aospa.glyph.ui.components.prefGroup
 import co.aospa.glyph.ui.state.rememberTicker
+import java.time.DayOfWeek
+import java.time.format.TextStyle
 import java.util.Calendar
+import java.util.Locale
+
+private val CalendarDays = listOf(
+    DayOfWeek.SUNDAY,
+    DayOfWeek.MONDAY,
+    DayOfWeek.TUESDAY,
+    DayOfWeek.WEDNESDAY,
+    DayOfWeek.THURSDAY,
+    DayOfWeek.FRIDAY,
+    DayOfWeek.SATURDAY,
+)
 
 @Composable
 fun ScheduleScreen() {
@@ -215,10 +229,9 @@ private fun DaysPref(
     enabled: Boolean,
     onChange: (Set<String>) -> Unit,
 ) {
-    val names = stringArrayResource(R.array.day_of_week_names)
-    val values = stringArrayResource(R.array.day_of_week_values)
-    val first = remember { Calendar.getInstance().firstDayOfWeek }
-    val order = remember(values) { (0 until 7).map { (first + it - 1) % 7 } }
+    val locale = LocalConfiguration.current.locales[0] ?: Locale.getDefault()
+    val first = remember(locale) { Calendar.getInstance(locale).firstDayOfWeek }
+    val order = remember(first) { (0 until 7).map { (first + it - 1) % 7 } }
     PrefCard(shape) {
         Column(Modifier.padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -244,8 +257,15 @@ private fun DaysPref(
                 horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
             ) {
                 order.forEachIndexed { pos, idx ->
-                    val value = values[idx]
+                    val value = (idx + 1).toString()
                     val on = value in selected
+                    val day = CalendarDays[idx]
+                    val narrowLabel = remember(day, locale) {
+                        day.getDisplayName(TextStyle.NARROW_STANDALONE, locale)
+                    }
+                    val fullName = remember(day, locale) {
+                        day.getDisplayName(TextStyle.FULL_STANDALONE, locale)
+                    }
                     ToggleButton(
                         checked = on,
                         onCheckedChange = { onChange(if (it) selected + value else selected - value) },
@@ -258,8 +278,14 @@ private fun DaysPref(
                         contentPadding = PaddingValues(0.dp),
                         modifier = Modifier
                             .weight(1f)
-                            .semantics { contentDescription = names[idx] },
-                    ) { Text(names[idx].take(1), maxLines = 1) }
+                            .semantics { contentDescription = fullName },
+                    ) {
+                        Text(
+                            text = narrowLabel,
+                            maxLines = 1,
+                            modifier = Modifier.clearAndSetSemantics {},
+                        )
+                    }
                 }
             }
         }

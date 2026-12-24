@@ -21,6 +21,7 @@ package co.aospa.glyph.ui.components
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.WindowInsets
@@ -54,9 +55,14 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.lerp
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import co.aospa.glyph.ui.nav.LocalNavigator
+
+private val MaxContentWidth = 840.dp
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this
@@ -91,8 +97,22 @@ fun GlyphScaffold(
         containerColor = bg,
         contentWindowInsets = WindowInsets.safeDrawing,
         topBar = {
+            val collapsedFraction = scroll.state.collapsedFraction.coerceIn(0f, 1f)
+            val titleStyle = lerp(
+                MaterialTheme.typography.displaySmallEmphasized,
+                MaterialTheme.typography.titleMediumEmphasized,
+                collapsedFraction,
+            )
             LargeFlexibleTopAppBar(
-                title = { Text(title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                title = {
+                    Text(
+                        text = title,
+                        style = titleStyle,
+                        maxLines = if (collapsedFraction > 0.5f) 1 else 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.semantics { heading() },
+                    )
+                },
                 subtitle = subtitle?.let { { Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis) } },
                 navigationIcon = {
                     FilledTonalIconButton(
@@ -114,7 +134,7 @@ fun GlyphScaffold(
                 windowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top),
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = bg,
-                    scrolledContainerColor = bg,
+                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                     titleContentColor = MaterialTheme.colorScheme.onSurface,
                     subtitleContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                     navigationIconContentColor = MaterialTheme.colorScheme.onSurface,
@@ -125,16 +145,22 @@ fun GlyphScaffold(
         },
         floatingActionButton = floatingActionButton,
     ) { padding ->
-        LazyColumn(
-            state = listState,
-            contentPadding = PaddingValues(
-                start = padding.calculateStartPadding(layoutDirection),
-                top = padding.calculateTopPadding(),
-                end = padding.calculateEndPadding(layoutDirection),
-                bottom = padding.calculateBottomPadding() + 32.dp,
-            ),
-            modifier = Modifier.fillMaxSize(),
-            content = content,
-        )
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val startInset = padding.calculateStartPadding(layoutDirection)
+            val endInset = padding.calculateEndPadding(layoutDirection)
+            val availableWidth = maxWidth - startInset - endInset
+            val sidePadding = ((availableWidth - MaxContentWidth) / 2f).coerceAtLeast(0.dp)
+            LazyColumn(
+                state = listState,
+                contentPadding = PaddingValues(
+                    start = startInset + sidePadding,
+                    top = padding.calculateTopPadding(),
+                    end = endInset + sidePadding,
+                    bottom = padding.calculateBottomPadding() + 32.dp,
+                ),
+                modifier = Modifier.fillMaxSize(),
+                content = content,
+            )
+        }
     }
 }

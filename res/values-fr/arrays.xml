@@ -16,12 +16,12 @@
 -->
 <resources xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2">
     <string-array name="day_of_week_names">
+        <item>Dimanche</item>
         <item>Lundi</item>
         <item>Mardi</item>
         <item>Mercredi</item>
         <item>Jeudi</item>
         <item>Vendredi</item>
         <item>Samedi</item>
-        <item>Dimanche</item>
     </string-array>
 </resources>
