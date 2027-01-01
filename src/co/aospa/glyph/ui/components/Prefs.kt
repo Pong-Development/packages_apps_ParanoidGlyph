@@ -249,7 +249,7 @@ fun LazyListScope.prefGroup(
     }
     val count = scope.entries.size
     scope.entries.forEachIndexed { index, (itemKey, content) ->
-        item(key = "$key:$itemKey", contentType = "pref") {
+        item(key = "$key:item:$itemKey", contentType = "pref") {
             val shape = groupShape(index, count)
             Box(
                 Modifier

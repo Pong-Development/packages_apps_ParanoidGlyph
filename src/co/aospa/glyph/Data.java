@@ -336,8 +336,11 @@ public class Data {
                 tryToFillPkg(ctx, pkg, d -> {
                     d.channels.clear();
                     d.channels.addAll(channels);
+                    List<NotificationChannelGroup> validGroups = channelGroups.stream()
+                            .filter(g -> g != null && g.getId() != null)
+                            .collect(Collectors.toList());
                     d.channelGroups.clear();
-                    d.channelGroups.addAll(channelGroups);
+                    d.channelGroups.addAll(validGroups);
                 });
             }
 
@@ -349,7 +352,11 @@ public class Data {
             }
 
             public static void addChannelGroup(Context ctx, String pkg, NotificationChannelGroup group) {
-                tryToFillPkg(ctx, pkg, d -> d.channelGroups.add(group));
+                if (group == null || group.getId() == null) return;
+                tryToFillPkg(ctx, pkg, d -> {
+                    d.channelGroups.removeIf(g -> group.getId().equals(g.getId()));
+                    d.channelGroups.add(group);
+                });
             }
 
             public static void removeChannel(Context ctx, String pkg, NotificationChannel channel) {
@@ -357,32 +364,41 @@ public class Data {
             }
 
             public static void removeChannelGroup(Context ctx, String pkg, NotificationChannelGroup group) {
-                tryToFillPkg(ctx, pkg, d -> d.channelGroups.remove(group));
+                if (group == null || group.getId() == null) return;
+                tryToFillPkg(ctx, pkg, d -> d.channelGroups.removeIf(g -> group.getId().equals(g.getId())));
             }
 
 
             public static NotificationChannel getChannel(Context ctx, String pkg, String channelId) {
-                return getApplication(ctx, pkg)
-                        .channels()
+                ApplicationData app = getApplication(ctx, pkg);
+                if (app == null || channelId == null) {
+                    return new NotificationChannel("0", "", NotificationManager.IMPORTANCE_NONE);
+                }
+                return app.channels()
                         .stream()
-                        .filter(ch -> ch.getId().equals(channelId))
+                        .filter(ch -> channelId.equals(ch.getId()))
                         .findFirst().orElse(new NotificationChannel("0", "", NotificationManager.IMPORTANCE_NONE));
             }
 
             public static NotificationChannelGroup getChannelGroup(Context ctx, String pkg, String groupId) {
-                return getApplication(ctx, pkg)
-                        .channelGroups()
+                ApplicationData app = getApplication(ctx, pkg);
+                if (app == null || groupId == null) {
+                    return new NotificationChannelGroup("0", "");
+                }
+                return app.channelGroups()
                         .stream()
-                        .filter(chg -> chg.getId().equals(groupId))
+                        .filter(chg -> groupId.equals(chg.getId()))
                         .findFirst().orElse(new NotificationChannelGroup("0", ""));
             }
 
             public static String getChannelName(Context ctx, String pkg, String channelId) {
-                return (String) getChannel(ctx, pkg, channelId).getName();
+                CharSequence name = getChannel(ctx, pkg, channelId).getName();
+                return name != null ? name.toString() : null;
             }
 
             public static String getChannelGroupName(Context ctx, String pkg, String groupId) {
-                return (String) getChannelGroup(ctx, pkg, groupId).getName();
+                CharSequence name = getChannelGroup(ctx, pkg, groupId).getName();
+                return name != null ? name.toString() : null;
             }
 
         }

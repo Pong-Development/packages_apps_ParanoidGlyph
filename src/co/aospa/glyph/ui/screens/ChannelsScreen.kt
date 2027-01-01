@@ -77,30 +77,41 @@ private data class ChannelSection(val id: String, val title: String, val channel
 
 private fun buildSections(ctx: Context, app: Data.ApplicationData?): List<ChannelSection> {
     if (app == null) return emptyList()
-    val groups = app.channelGroups().sortedBy { it.name.toString() }
-    val known = groups.map { it.id }.toSet()
-    val byGroup = app.channels().groupBy { ch -> ch.group?.takeIf { it in known } }
+    val groups = app.channelGroups()
+        .filter { !it.id.isNullOrEmpty() }
+        .distinctBy { it.id }
+        .sortedBy { it.name?.toString().orEmpty() }
+    val known = groups.mapTo(HashSet()) { it.id }
+    val byGroup = app.channels()
+        .filter { !it.id.isNullOrEmpty() }
+        .distinctBy { it.id }
+        .groupBy { ch -> ch.group?.takeIf { it in known } }
     return buildList {
         groups.forEach { g ->
-            byGroup[g.id]?.takeIf { it.isNotEmpty() }?.let {
-                add(ChannelSection("group_${g.id}", g.name.toString(), it.sortedBy { c -> c.name.toString() }))
+            byGroup[g.id]?.takeIf { it.isNotEmpty() }?.let { list ->
+                val title = g.name?.toString()?.takeIf { it.isNotBlank() } ?: g.id
+                add(
+                    ChannelSection(
+                        id = "group_${g.id}",
+                        title = title,
+                        channels = list.sortedBy { c -> c.name?.toString().orEmpty() },
+                    )
+                )
             }
         }
-        byGroup[null]?.takeIf { it.isNotEmpty() }?.let {
+        byGroup[null]?.takeIf { it.isNotEmpty() }?.let { list ->
             add(
                 ChannelSection(
-                    "group_other",
-                    ctx.getString(R.string.glyph_settings_channel_group_other),
-                    it.sortedBy { c -> c.name.toString() },
+                    id = "other",
+                    title = ctx.getString(R.string.glyph_settings_channel_group_other),
+                    channels = list.sortedBy { c -> c.name?.toString().orEmpty() },
                 )
             )
         }
     }
 }
 
-private fun channelSummary(ctx: Context, pkg: String, channelId: String): String? {
-    val appAnim = SettingsManager.getGlyphNotifsAnimation(pkg)
-    if (SettingsManager.Notification.isGlobalAppAnimationEnabled(pkg)) return null
+private fun channelSummary(ctx: Context, pkg: String, channelId: String, appAnim: String): String? {
     if (!SettingsManager.Notification.channelHasGlyphNotifsConfig(pkg, channelId, appAnim)) return null
     val name = SettingsManager.Notification.getChannelAnimation(pkg, channelId)
         .replace(Constants.GLYPH_USER_NOTIF_CSV_PREFIX, "")
@@ -189,7 +200,7 @@ fun ChannelsScreen(route: Route.Channels) {
             sections.forEach { section ->
                 val open = section.id in expanded
                 prefGroup("section_${section.id}") {
-                    item("header") { shape ->
+                    item("section_header") { shape ->
                         val arrow by animateFloatAsState(
                             targetValue = if (open) 180f else 0f,
                             animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
@@ -240,11 +251,13 @@ fun ChannelsScreen(route: Route.Channels) {
                     }
                     if (open) {
                         section.channels.forEach { ch ->
-                            item(ch.id) { shape ->
+                            item("ch:${ch.id}") { shape ->
                                 val checked = remember(ticker.value) {
                                     SettingsManager.Notification.isChannelAnimationEnabled(pkg, ch.id)
                                 }
-                                val summary = remember(ticker.value) { channelSummary(context, pkg, ch.id) }
+                                val summary = remember(ticker.value, globalEnabled, appAnimation) {
+                                    if (globalEnabled) null else channelSummary(context, pkg, ch.id, appAnimation)
+                                }
                                 val dotColor by animateColorAsState(
                                     targetValue = if (checked && !globalEnabled) {
                                         MaterialTheme.colorScheme.primary
@@ -256,7 +269,7 @@ fun ChannelsScreen(route: Route.Channels) {
                                 )
                                 PrimarySwitchPref(
                                     shape = shape,
-                                    title = ch.name.toString(),
+                                    title = ch.name?.toString()?.takeIf { it.isNotBlank() } ?: ch.id,
                                     summary = summary,
                                     checked = checked,
                                     enabled = !globalEnabled,
